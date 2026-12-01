@@ -102,7 +102,11 @@ def create_desktop_ui_tools(
             include_unavailable: If True, also include contextual commands whose surface is not currently mounted.
         """
         url, token = _get_creds()
-        params = {"include_unavailable": "true"} if include_unavailable else {}
+        if isinstance(include_unavailable, str):
+            inc = include_unavailable.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            inc = bool(include_unavailable)
+        params = {"include_unavailable": "true"} if inc else {}
         try:
             async with _make_client(timeout_sec=10.0) as client:
                 resp = await client.get(
@@ -161,10 +165,34 @@ def create_desktop_ui_tools(
             timeout_ms: Maximum milliseconds to wait for Desktop renderer reply (default 10000).
         """
         url, token = _get_creds()
+        resolved_payload: Dict[str, Any]
+        if isinstance(payload, dict):
+            resolved_payload = payload
+        elif isinstance(payload, str):
+            raw_payload = payload.strip()
+            if not raw_payload:
+                resolved_payload = {}
+            else:
+                try:
+                    parsed_payload = json.loads(raw_payload)
+                except json.JSONDecodeError as exc:
+                    return json.dumps(
+                        {"ok": False, "error": f"Invalid JSON string for payload: {exc}"},
+                        indent=2,
+                    )
+                if not isinstance(parsed_payload, dict):
+                    return json.dumps(
+                        {"ok": False, "error": "payload must be a JSON object/dictionary."},
+                        indent=2,
+                    )
+                resolved_payload = parsed_payload
+        else:
+            resolved_payload = {}
+
         body = {
             "domain": str(domain).strip(),
             "action": str(action).strip(),
-            "payload": payload if isinstance(payload, dict) else {},
+            "payload": resolved_payload,
             "source": "vsagent",
             "timeout_ms": max(500, min(int(timeout_ms), 60000)),
         }

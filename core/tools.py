@@ -8,7 +8,8 @@ import operator
 import os
 from pathlib import Path
 import re
-from typing import Any, Callable, Dict, List, Optional, Union, get_args, get_origin
+import types
+from typing import Any, Callable, Dict, List, Optional, Union, get_args, get_origin, get_type_hints
 import uuid
 
 from core.models import ToolResult
@@ -86,9 +87,9 @@ def _python_type_to_json_schema(annotation: Any) -> Dict[str, Any]:
     if annotation is inspect.Parameter.empty or annotation is Any:
         return {"type": "string"}
     
-    # Handle Optional[T] / Union[T, None]
+    # Handle Optional[T] / Union[T, None] / T | None
     origin = get_origin(annotation)
-    if origin is Union:
+    if origin in (Union, types.UnionType):
         args = get_args(annotation)
         # Filter out type(None)
         non_none_args = [a for a in args if a is not type(None)]
@@ -138,8 +139,12 @@ def tool(
         doc_desc, param_docs = _parse_docstring(fn.__doc__)
         tool_desc = description or doc_desc or f"Tool: {tool_name}"
         
-        # Introspect signature
+        # Introspect signature (resolve PEP-563 `from __future__ import annotations` strings)
         sig = inspect.signature(fn)
+        try:
+            resolved_hints = get_type_hints(fn)
+        except Exception:
+            resolved_hints = {}
         properties: Dict[str, Any] = {}
         required: List[str] = []
         
@@ -147,7 +152,8 @@ def tool(
             if param.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD):
                 continue
                 
-            prop_schema = _python_type_to_json_schema(param.annotation)
+            annotation = resolved_hints.get(p_name, param.annotation)
+            prop_schema = _python_type_to_json_schema(annotation)
             if p_name in param_docs:
                 prop_schema["description"] = param_docs[p_name]
             properties[p_name] = prop_schema

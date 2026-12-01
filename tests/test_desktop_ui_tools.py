@@ -129,3 +129,72 @@ def test_discovery_file_fallback(tmp_path: Path):
     )
     assert url2 == "http://127.0.0.1:50000"
     assert token2 == "explicit-tok"
+
+
+def test_desktop_ui_tool_schemas_resolve_pep563_annotations():
+    """PEP-563 (`from __future__ import annotations`) must not downgrade tool schemas to string."""
+    registry = ToolRegistry()
+    register_desktop_ui_tools(
+        registry,
+        bridge_url="http://127.0.0.1:43110",
+        bridge_token="secret-tok",
+    )
+
+    schemas = {s["name"]: s for s in registry.get_schemas()}
+
+    catalog_props = schemas["desktop_ui_catalog"]["parameters"]["properties"]
+    assert catalog_props["include_unavailable"]["type"] == "boolean"
+
+    cmd_params = schemas["desktop_ui_command"]["parameters"]
+    cmd_props = cmd_params["properties"]
+    assert cmd_props["domain"]["type"] == "string"
+    assert cmd_props["action"]["type"] == "string"
+    assert cmd_props["payload"]["type"] == "object"
+    assert cmd_props["timeout_ms"]["type"] == "integer"
+    assert cmd_params["required"] == ["domain", "action"]
+
+
+@pytest.mark.asyncio
+async def test_desktop_ui_command_accepts_json_string_payload_and_bool_strings():
+    """Defensive coercion: JSON string payloads and stringified booleans must be handled cleanly."""
+    recorded: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        recorded.append(
+            {
+                "path": request.url.path,
+                "params": dict(request.url.params),
+                "body": json.loads(request.content.decode("utf-8")) if request.content else None,
+            }
+        )
+        return httpx.Response(200, json={"ok": True, "data": {"status": "success"}})
+
+    registry = ToolRegistry()
+    register_desktop_ui_tools(
+        registry,
+        bridge_url="http://127.0.0.1:43110",
+        bridge_token="secret-tok",
+        http_transport=httpx.MockTransport(handler),
+    )
+
+    # JSON-serialized payload string should be parsed into a dict
+    res = await registry.execute_async(
+        "desktop_ui_command",
+        {
+            "domain": "desktop",
+            "action": "navigate",
+            "payload": '{"path": "/view/account", "name": "Accounts"}',
+            "timeout_ms": "7500",
+        },
+    )
+    assert json.loads(res.output)["ok"] is True
+    assert recorded[-1]["body"]["payload"] == {"path": "/view/account", "name": "Accounts"}
+    assert recorded[-1]["body"]["timeout_ms"] == 7500
+
+    # String "false" for include_unavailable must evaluate as False, not truthy string
+    await registry.execute_async("desktop_ui_catalog", {"include_unavailable": "false"})
+    assert recorded[-1]["params"] == {}
+
+    await registry.execute_async("desktop_ui_catalog", {"include_unavailable": "true"})
+    assert recorded[-1]["params"] == {"include_unavailable": "true"}
+
