@@ -288,7 +288,42 @@ class GeminiProvider(BaseProvider):
             if system_instruction:
                 config_args["system_instruction"] = system_instruction
             if gemini_tools:
-                config_args["tools"] = gemini_tools
+                effective_tools = list(gemini_tools)
+                # Disable GEAP / Vertex AI Google Search Grounding in hipaa_mode
+                explicit_hipaa = kwargs.get("hipaa_mode")
+                if explicit_hipaa is None:
+                    try:
+                        from core.hipaa_policy import get_active_hipaa_context
+
+                        hipaa_active, _ = get_active_hipaa_context()
+                    except Exception:
+                        hipaa_active = False
+                else:
+                    hipaa_active = bool(explicit_hipaa)
+
+                if hipaa_active:
+                    filtered_tools = []
+                    for t_obj in effective_tools:
+                        if isinstance(t_obj, dict):
+                            cleaned = {
+                                k: v
+                                for k, v in t_obj.items()
+                                if k not in ("googleSearch", "google_search", "googleSearchRetrieval", "google_search_retrieval")
+                            }
+                            if cleaned:
+                                filtered_tools.append(cleaned)
+                        else:
+                            has_gs = getattr(t_obj, "google_search", None) is not None
+                            has_gsr = getattr(t_obj, "google_search_retrieval", None) is not None
+                            if has_gs or has_gsr:
+                                fds = getattr(t_obj, "function_declarations", None)
+                                if fds:
+                                    filtered_tools.append(types.Tool(function_declarations=fds))
+                            else:
+                                filtered_tools.append(t_obj)
+                    effective_tools = filtered_tools
+                if effective_tools:
+                    config_args["tools"] = effective_tools
         for k in ("temperature", "top_p", "top_k", "max_output_tokens"):
             if k in kwargs:
                 config_args[k] = kwargs[k]

@@ -1,9 +1,18 @@
-# Hardened Ephemeral Docker Sandbox for Valstorm Agent Runtime
+# Hardened Ephemeral Sandbox Container for Valstorm Agent Runtime
+# Compatible with both:
+#   1. Azure Container Apps Dynamic Sessions (CustomContainer on port 8080)
+#   2. Local DockerSandbox (overrides CMD with `tail -f /dev/null`)
 FROM python:3.11-slim-bookworm
 
 # Label metadata
 LABEL maintainer="Valstorm Engineering <engineering@valstorm.com>"
-LABEL description="Hardened Ephemeral Sandbox Container for Valstorm Autonomous Agent Workflows"
+LABEL description="Hardened Ephemeral Sandbox Container for Valstorm Autonomous Agent Workflows & Azure Dynamic Sessions"
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    SANDBOX_WORKSPACE_DIR=/workspace
 
 # Install core CLI tools & utilities
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -12,21 +21,39 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     jq \
     ripgrep \
+    libatomic1 \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Install pre-baked high-performance Python data libraries to avoid runtime pip delays
+# Install pre-baked Python data libraries, HTTP daemon runtime, and web scraping stack
 RUN pip install --no-cache-dir \
     pandas \
     numpy \
     matplotlib \
     openpyxl \
     requests \
-    pydantic
+    httpx \
+    pydantic \
+    fastapi \
+    "uvicorn[standard]" \
+    beautifulsoup4 \
+    html2text \
+    playwright
+
+# Install Playwright Chromium & system browser dependencies into shared read-only path
+RUN mkdir -p /ms-playwright && \
+    playwright install --with-deps chromium && \
+    chmod -R a+rX /ms-playwright && \
+    rm -rf /var/lib/apt/lists/*
 
 # Create non-root user and group
 RUN groupadd -g 1000 valstorm && \
     useradd -u 1000 -g valstorm -s /bin/bash -m valstorm
+
+# Install sandbox HTTP daemon in read-only root-owned directory so untrusted code cannot modify it
+RUN mkdir -p /opt/sandbox
+COPY --chown=root:root sandbox_daemon.py /opt/sandbox/sandbox_daemon.py
+RUN chmod 0644 /opt/sandbox/sandbox_daemon.py
 
 # Create and configure ephemeral workspace directory
 RUN mkdir -p /workspace && chown -R valstorm:valstorm /workspace
@@ -34,5 +61,10 @@ RUN mkdir -p /workspace && chown -R valstorm:valstorm /workspace
 WORKDIR /workspace
 USER valstorm
 
-# Keep container alive idling for exec commands
-CMD ["tail", "-f", "/dev/null"]
+EXPOSE 8080
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8080/health || exit 1
+
+# Start lightweight sandbox HTTP daemon on port 8080 for Azure Dynamic Sessions
+CMD ["uvicorn", "sandbox_daemon:app", "--app-dir", "/opt/sandbox", "--host", "0.0.0.0", "--port", "8080"]

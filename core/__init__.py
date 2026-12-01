@@ -22,6 +22,12 @@ from .sandbox import (
 )
 from .docker_sandbox import DockerSandbox, cleanup_orphaned_sandboxes
 from .cloud_sandbox import CloudMicroVMSandbox, E2BSandbox
+from .azure_sandbox import (
+    AzureDynamicSessionsSandbox,
+    AzureDynamicSessionsTokenProvider,
+    create_cloud_sandbox,
+    resolve_sandbox_backend,
+)
 from .sandbox_pool import (
     SandboxPool,
     get_global_sandbox_pool,

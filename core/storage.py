@@ -45,7 +45,7 @@ def _resolve_scoped_db_path(
         ctx = None
         env_cloud = (
             os.environ.get("VALSTORM_AGENT_MODE", "host").strip().lower() == "cloud"
-            or os.environ.get("VALSTORM_DEFAULT_SANDBOX", "host").strip().lower() in ("cloud", "e2b", "serverless")
+            or os.environ.get("VALSTORM_DEFAULT_SANDBOX", "host").strip().lower() in ("cloud", "e2b", "serverless", "azure_sessions", "azure")
         )
 
     eff_org = org_id or (ctx.org_id if ctx else None)

@@ -105,7 +105,7 @@ def _resolve_scoped_memory_path(
         except Exception:
             eff_cloud = (
                 os.environ.get("VALSTORM_AGENT_MODE", "host").strip().lower() == "cloud"
-                or os.environ.get("VALSTORM_DEFAULT_SANDBOX", "host").strip().lower() in ("cloud", "e2b", "serverless")
+                or os.environ.get("VALSTORM_DEFAULT_SANDBOX", "host").strip().lower() in ("cloud", "e2b", "serverless", "azure_sessions", "azure")
             )
 
     home_dir = Path(os.environ.get("HOME") or str(Path.home())).expanduser().resolve()

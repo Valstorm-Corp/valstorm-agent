@@ -48,7 +48,16 @@ def _token_cache_key(clean_base: str, valstorm_token: str) -> Tuple[str, str]:
     raw = valstorm_token.strip()
     if raw.lower().startswith("bearer "):
         raw = raw.split(" ", 1)[1].strip()
-    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+    hipaa_suffix = ""
+    try:
+        from core.hipaa_policy import get_active_hipaa_context
+
+        hipaa_mode, hipaa_cfg = get_active_hipaa_context()
+        approved = sorted(str(p).strip().lower() for p in (hipaa_cfg.get("baa_approved_providers") or []) if p)
+        hipaa_suffix = f"|h={int(hipaa_mode)}|b={','.join(approved)}"
+    except Exception:
+        pass
+    digest = hashlib.sha256(f"{raw}{hipaa_suffix}".encode("utf-8")).hexdigest()[:16]
     return (clean_base, digest)
 
 
@@ -59,6 +68,8 @@ def make_remote_plugin_tool(
     base_url: str,
     valstorm_token: str,
     plugin_name: Optional[str] = None,
+    hipaa_tier: Optional[str] = None,
+    hipaa_provider: Optional[str] = None,
 ) -> Callable:
     """Create an async runtime tool wrapper that proxies execution to `POST /v1/ai/tools/{tool_name}/execute`."""
     clean_base = base_url.rstrip("/")
@@ -84,6 +95,10 @@ def make_remote_plugin_tool(
     _remote_plugin_tool_runner._tool_name = tool_name  # type: ignore[attr-defined]
     _remote_plugin_tool_runner._tool_description = tool_desc  # type: ignore[attr-defined]
     _remote_plugin_tool_runner._tool_plugin = plugin_name or infer_plugin_from_tool_name(tool_name)  # type: ignore[attr-defined]
+    if hipaa_tier:
+        _remote_plugin_tool_runner._hipaa_tier = hipaa_tier  # type: ignore[attr-defined]
+    if hipaa_provider:
+        _remote_plugin_tool_runner._hipaa_provider = hipaa_provider  # type: ignore[attr-defined]
     _remote_plugin_tool_runner._tool_schema = {  # type: ignore[attr-defined]
         "name": tool_name,
         "description": tool_desc,
@@ -106,13 +121,19 @@ def _register_tool_defs(
         if not t_name:
             continue
         discovered_names.append(t_name)
+        h_tier = t_def.get("hipaa_tier")
+        h_prov = t_def.get("hipaa_provider")
         existing = registry.get(t_name)
         if existing is not None:
-            # Backfill plugin metadata if not already tagged on local native tool
+            # Backfill plugin & HIPAA metadata if not already tagged on local native tool
             if not getattr(existing, "_tool_plugin", None):
                 p_name = t_def.get("plugin") or infer_plugin_from_tool_name(t_name)
                 if p_name:
                     existing._tool_plugin = p_name  # type: ignore[attr-defined]
+            if h_tier and not getattr(existing, "_hipaa_tier", None):
+                existing._hipaa_tier = str(h_tier)  # type: ignore[attr-defined]
+            if h_prov and not getattr(existing, "_hipaa_provider", None):
+                existing._hipaa_provider = str(h_prov)  # type: ignore[attr-defined]
             continue
         t_desc = str(t_def.get("description") or f"Tool: {t_name}")
         t_params = (
@@ -128,6 +149,8 @@ def _register_tool_defs(
             base_url=clean_base,
             valstorm_token=valstorm_token,
             plugin_name=str(p_name) if p_name else None,
+            hipaa_tier=str(h_tier) if h_tier else None,
+            hipaa_provider=str(h_prov) if h_prov else None,
         )
         registry.register(runner)
     return discovered_names

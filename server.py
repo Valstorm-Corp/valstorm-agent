@@ -53,6 +53,7 @@ from core.tools import get_default_registry, ToolRegistry
 from core.sandbox import BaseSandbox, HostSandbox, set_current_sandbox
 from core.docker_sandbox import DockerSandbox, cleanup_orphaned_sandboxes
 from core.cloud_sandbox import CloudMicroVMSandbox
+from core.azure_sandbox import AzureDynamicSessionsSandbox, resolve_sandbox_backend
 from core.sandbox_pool import (
     get_global_sandbox_pool,
     init_global_sandbox_pool,
@@ -70,6 +71,11 @@ from tools.valstorm_client import (
 )
 from tools.valstorm_tools import register_valstorm_tools
 from tools.ui_navigator_tools import register_ui_navigator_tools
+from tools.desktop_ui_tools import (
+    DESKTOP_UI_SYSTEM_GUIDANCE,
+    register_desktop_ui_tools,
+    resolve_desktop_bridge_credentials,
+)
 from tools import register_tier1_tools
 
 # Configure environment variables so Valstorm Agent identifies as Valstorm Agent Runtime
@@ -298,10 +304,15 @@ class RunRequestPayload(BaseModel):
     desktop_sync_url: Optional[str] = None
     organization_id: Optional[str] = None
     user_id: Optional[str] = None
+    hipaa_mode: Optional[bool] = None
+    hipaa_config: Optional[Dict[str, Any]] = None
     user_context: Optional[Dict[str, Any]] = None
     user_message_id: Optional[str] = None
     workdir: Optional[str] = None
     workspace_dir: Optional[str] = None
+    ui_bridge_enabled: Optional[bool] = False
+    desktop_bridge_url: Optional[str] = None
+    desktop_bridge_token: Optional[str] = None
 
 
 class RunResponse(BaseModel):
@@ -873,11 +884,29 @@ async def _execute_agent_run(
 
     try:
         t_sb_start = time.perf_counter()
-        if exec_env in ("cloud", "e2b", "serverless"):
+        configured_backend = resolve_sandbox_backend()
+        if exec_env in ("cloud", "e2b", "serverless", "azure_sessions", "azure"):
+            use_azure = exec_env in ("azure_sessions", "azure") or (
+                exec_env in ("cloud", "serverless") and configured_backend == "azure_sessions"
+            )
+            use_docker_backend = exec_env in ("cloud", "serverless") and configured_backend == "docker"
             try:
-                sandbox = CloudMicroVMSandbox()
-                await sandbox.start()
-                has_isolated_sandbox = True
+                if use_azure:
+                    sandbox = AzureDynamicSessionsSandbox()
+                    await sandbox.start()
+                    has_isolated_sandbox = True
+                elif use_docker_backend:
+                    if pool is not None:
+                        sandbox = await pool.acquire()
+                        from_pool = True
+                    else:
+                        sandbox = DockerSandbox()
+                        await sandbox.start()
+                    has_isolated_sandbox = True
+                else:
+                    sandbox = CloudMicroVMSandbox()
+                    await sandbox.start()
+                    has_isolated_sandbox = True
             except (ValueError, RuntimeError) as e:
                 import tempfile
                 ephemeral_run_dir = tempfile.mkdtemp(prefix=f"vsagent_run_{run_id}_")
@@ -906,10 +935,16 @@ async def _execute_agent_run(
         token = set_current_sandbox(sandbox)
         ctx_org_id = None
         ctx_user_id = None
+        ctx_hipaa_mode = payload.hipaa_mode
+        ctx_hipaa_config = dict(payload.hipaa_config or {}) if isinstance(payload.hipaa_config, dict) else None
         has_wm = False
         if isinstance(payload.user_context, dict):
             ctx_org_id = payload.user_context.get("organization_id") or payload.user_context.get("org_id")
             ctx_user_id = payload.user_context.get("user_id") or payload.user_context.get("id")
+            if ctx_hipaa_mode is None and "hipaa_mode" in payload.user_context:
+                ctx_hipaa_mode = bool(payload.user_context.get("hipaa_mode"))
+            if ctx_hipaa_config is None and isinstance(payload.user_context.get("hipaa_config"), dict):
+                ctx_hipaa_config = dict(payload.user_context.get("hipaa_config") or {})
             wm_dict = payload.user_context.get("working_memory")
             if isinstance(wm_dict, dict) and wm_dict.get("formatted_prompt_block"):
                 has_wm = True
@@ -919,8 +954,10 @@ async def _execute_agent_run(
             valstorm_base_url,
             org_id=str(ctx_org_id) if ctx_org_id else None,
             user_id=str(ctx_user_id) if ctx_user_id else None,
-            is_cloud_mode=(exec_env in ("cloud", "e2b", "serverless") or cloud_server),
+            is_cloud_mode=(exec_env in ("cloud", "e2b", "serverless", "azure_sessions", "azure") or cloud_server),
             has_working_memory_injected=has_wm,
+            hipaa_mode=ctx_hipaa_mode,
+            hipaa_config=ctx_hipaa_config,
         )
         q_tok = set_current_event_queue(queue)
 
@@ -1003,6 +1040,30 @@ async def _execute_agent_run(
         else:
             tools = full_tools
 
+        desktop_ui_active = False
+        if payload.ui_bridge_enabled and not cloud_server:
+            bridge_url, bridge_token = resolve_desktop_bridge_credentials(
+                bridge_url=payload.desktop_bridge_url,
+                bridge_token=payload.desktop_bridge_token,
+            )
+            if bridge_url and bridge_token:
+                register_desktop_ui_tools(
+                    tools,
+                    bridge_url=bridge_url,
+                    bridge_token=bridge_token,
+                )
+                desktop_ui_active = True
+
+        # Enforce declarative HIPAA tool gating when organization hipaa_mode=True
+        try:
+            from core.hipaa_policy import get_active_hipaa_context
+
+            active_hipaa_mode, active_hipaa_cfg = get_active_hipaa_context()
+            if active_hipaa_mode and hasattr(tools, "filter_for_hipaa"):
+                tools = tools.filter_for_hipaa(hipaa_mode=True, hipaa_config=active_hipaa_cfg)
+        except Exception:
+            pass
+
         engine = ReActEngine(provider=provider_inst, tools=tools)
 
         # Load or init session
@@ -1049,6 +1110,16 @@ async def _execute_agent_run(
             session.messages[0].content = WorkspaceContextManager(
                 workdir=effective_workdir, memory_store=memory_store
             ).build_system_prompt(profile=profile_cfg, user_context=payload.user_context)
+
+        if (
+            desktop_ui_active
+            and session.messages
+            and session.messages[0].role == "system"
+            and "## Valstorm Desktop Live UI Control (Active)" not in (session.messages[0].content or "")
+        ):
+            session.messages[0].content = (
+                f"{session.messages[0].content}\n\n{DESKTOP_UI_SYSTEM_GUIDANCE}"
+            )
 
         # Hydrate any missing cloud messages (e.g. from /help, mobile or web) before executing turn
         await _hydrate_session_from_cloud_if_needed(
@@ -2166,6 +2237,15 @@ async def chat_completions_endpoint(
     else:
         tools = full_tools
 
+    try:
+        from core.hipaa_policy import get_active_hipaa_context
+
+        active_hipaa_mode, active_hipaa_cfg = get_active_hipaa_context()
+        if active_hipaa_mode and hasattr(tools, "filter_for_hipaa"):
+            tools = tools.filter_for_hipaa(hipaa_mode=True, hipaa_config=active_hipaa_cfg)
+    except Exception:
+        pass
+
     engine = ReActEngine(provider=provider_inst, tools=tools)
 
     session_id = f"aich_{uuid.uuid4().hex[:16]}"
@@ -2578,6 +2658,15 @@ async def ollama_chat_endpoint(
                 tools = full_tools.filter_by_whitelist(profile_cfg["allowed_tools"])
             else:
                 tools = full_tools
+
+            try:
+                from core.hipaa_policy import get_active_hipaa_context
+
+                active_hipaa_mode, active_hipaa_cfg = get_active_hipaa_context()
+                if active_hipaa_mode and hasattr(tools, "filter_for_hipaa"):
+                    tools = tools.filter_for_hipaa(hipaa_mode=True, hipaa_config=active_hipaa_cfg)
+            except Exception:
+                pass
 
             engine = ReActEngine(provider=provider_inst, tools=tools)
 

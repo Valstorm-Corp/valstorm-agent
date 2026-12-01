@@ -121,6 +121,16 @@ def _build_base_subagent_tool_registry() -> ToolRegistry:
         except Exception:
             pass
 
+    # Inherit active parent HIPAA policy so delegated subagents can never bypass hipaa_mode gating
+    try:
+        from core.hipaa_policy import get_active_hipaa_context
+
+        hipaa_mode, hipaa_cfg = get_active_hipaa_context()
+        if hipaa_mode:
+            registry = registry.filter_for_hipaa(hipaa_mode=True, hipaa_config=hipaa_cfg)
+    except Exception:
+        pass
+
     return registry
 
 

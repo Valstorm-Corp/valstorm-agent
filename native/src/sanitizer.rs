@@ -73,10 +73,23 @@ static PATTERNS: Lazy<Vec<SecretPattern>> = Lazy::new(|| {
             regex: Regex::new(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b").unwrap(),
             replacement: "<REDACTED_AWS_ACCESS_KEY_ID>",
         },
-        // Stripe keys
+        // Stripe keys (secret, publishable, and restricted keys)
         SecretPattern {
             regex: Regex::new(r"\b(?:sk|pk|rk)_(?:live|test)_[0-9a-zA-Z]{24,}\b").unwrap(),
             replacement: "<REDACTED_STRIPE_KEY>",
+        },
+        // DigitalOcean tokens (Personal Access, OAuth, and Refresh tokens)
+        SecretPattern {
+            regex: Regex::new(r"\bdo[por]_v1_[0-9a-zA-Z]{32,}\b").unwrap(),
+            replacement: "<REDACTED_DIGITALOCEAN_TOKEN>",
+        },
+        // HubSpot Private App tokens
+        SecretPattern {
+            regex: Regex::new(
+                r"\bpat-(?:na|eu|ap)\d-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b",
+            )
+            .unwrap(),
+            replacement: "<REDACTED_HUBSPOT_TOKEN>",
         },
         // Twilio API key
         SecretPattern {
@@ -847,5 +860,42 @@ mod tests {
         assert!(out.contains(r#""client_secret": "<REDACTED_SECRET>""#));
         assert!(out.contains(r#""pan": "<REDACTED_PAYMENT_CARD>""#));
         assert!(out.contains("Card <REDACTED_PAYMENT_CARD>."));
+    }
+
+    #[test]
+    fn redacts_fi611_digitalocean_hubspot_and_stripe_restricted_tokens() {
+        let do_pat = concat!(
+            "dop_v1_",
+            "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        );
+        let do_oauth = concat!(
+            "doo_v1_",
+            "9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f5e4d3c2b1a0"
+        );
+        let do_refresh = concat!(
+            "dor_v1_",
+            "11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff"
+        );
+        let hs_na = concat!("pat-na1-", "12345678-1234-1234-1234-1234567890ab");
+        let hs_eu = concat!("pat-eu1-", "abcdef12-3456-7890-abcd-ef1234567890");
+        let stripe_rk = concat!("rk_live_", "51RestrictedKeyExample1234567890ab");
+
+        let combined = [do_pat, do_oauth, do_refresh, hs_na, hs_eu, stripe_rk].join("\n");
+        let out = fast_sanitize_text_rs(&combined);
+
+        for secret in [
+            "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "9f8e7d6c5b4a39281706f5e4d3c2b1a0",
+            "11223344556677889900aabbccddeeff",
+            "12345678-1234-1234-1234-1234567890ab",
+            "abcdef12-3456-7890-abcd-ef1234567890",
+            "51RestrictedKeyExample1234567890ab",
+        ] {
+            assert!(!out.contains(secret), "Leaked '{}':\n{}", secret, out);
+        }
+        assert!(out.contains("<REDACTED_DIGITALOCEAN_TOKEN>"));
+        assert!(out.contains("<REDACTED_HUBSPOT_TOKEN>"));
+        assert!(out.contains("<REDACTED_STRIPE_KEY>"));
+        assert_eq!(fast_sanitize_text_rs(&out), out);
     }
 }

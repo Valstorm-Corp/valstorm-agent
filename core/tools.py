@@ -116,6 +116,9 @@ def tool(
     *,
     name: Optional[str] = None,
     description: Optional[str] = None,
+    hipaa_tier: Optional[str] = None,
+    hipaa_provider: Optional[str] = None,
+    plugin: Optional[str] = None,
 ) -> Callable:
     """Decorator to mark a function as an agent tool and generate its JSON Schema.
     
@@ -123,9 +126,13 @@ def tool(
         @tool
         def my_func(a: int) -> str: ...
         
-        @tool(name="custom_name", description="custom desc")
+        @tool(name="custom_name", description="custom desc", hipaa_tier="baa_attested", hipaa_provider="telnyx")
         def my_func(a: int) -> str: ...
     """
+    from core.hipaa_policy import normalize_hipaa_tier
+
+    norm_hipaa_tier = normalize_hipaa_tier(hipaa_tier) if hipaa_tier is not None else None
+
     def decorator(fn: Callable) -> Callable:
         tool_name = name or (func_or_name if isinstance(func_or_name, str) else fn.__name__)
         doc_desc, param_docs = _parse_docstring(fn.__doc__)
@@ -159,11 +166,17 @@ def tool(
             },
         }
         
-        # Attach tool metadata to function
+        # Attach tool metadata to function (kept outside _tool_schema for strict LLM JSON Schema compliance)
         setattr(fn, "_is_tool", True)
         setattr(fn, "_tool_name", tool_name)
         setattr(fn, "_tool_description", tool_desc)
         setattr(fn, "_tool_schema", schema)
+        if norm_hipaa_tier is not None:
+            setattr(fn, "_hipaa_tier", norm_hipaa_tier)
+        if hipaa_provider is not None:
+            setattr(fn, "_hipaa_provider", hipaa_provider)
+        if plugin is not None:
+            setattr(fn, "_tool_plugin", plugin)
         return fn
 
     if callable(func_or_name):
@@ -327,6 +340,8 @@ class ToolRegistry:
         self._tools: Dict[str, Callable] = {}
         self.default_timeout_sec = default_timeout_sec
         self.max_payload_bytes = max_payload_bytes
+        self._hipaa_mode: Optional[bool] = None
+        self._hipaa_config: Optional[Dict[str, Any]] = None
 
     def register(
         self,
@@ -392,7 +407,70 @@ class ToolRegistry:
             if any(matches_tool_pattern(name, pat, tool_plugin) for pat in include_patterns):
                 if not any(matches_tool_pattern(name, ex, tool_plugin) for ex in exclude_patterns):
                     scoped.register(fn)
+        scoped._hipaa_mode = self._hipaa_mode
+        scoped._hipaa_config = dict(self._hipaa_config) if isinstance(self._hipaa_config, dict) else None
         return scoped
+
+    def filter_for_hipaa(
+        self,
+        hipaa_mode: bool,
+        hipaa_config: Optional[Dict[str, Any]] = None,
+    ) -> "ToolRegistry":
+        """Return a HIPAA-gated ToolRegistry excluding blocked Tier 3 and unattested Tier 2 tools.
+
+        When `hipaa_mode=False`, preserves all registered tools.
+        When `hipaa_mode=True`, omits blocked tools from LLM schemas (saving prompt tokens and
+        preventing non-BAA calls) and pins HIPAA runtime enforcement onto the returned registry.
+        """
+        from core.hipaa_policy import classify_tool_hipaa
+
+        scoped = ToolRegistry(
+            default_timeout_sec=self.default_timeout_sec,
+            max_payload_bytes=self.max_payload_bytes,
+        )
+        cfg = dict(hipaa_config or {})
+        scoped._hipaa_mode = bool(hipaa_mode)
+        scoped._hipaa_config = cfg
+
+        if not hipaa_mode:
+            for fn in self._tools.values():
+                scoped.register(fn)
+            return scoped
+
+        for name, fn in self._tools.items():
+            info = classify_tool_hipaa(
+                name,
+                plugin=getattr(fn, "_tool_plugin", None) or infer_plugin_from_tool_name(name),
+                explicit_tier=getattr(fn, "_hipaa_tier", None),
+                explicit_provider=getattr(fn, "_hipaa_provider", None),
+                hipaa_mode=True,
+                hipaa_config=cfg,
+            )
+            if info["allowed_now"]:
+                scoped.register(fn)
+        return scoped
+
+    def _enforce_hipaa_policy(self, tool_name: str, tool_func: Callable, args: Dict[str, Any]) -> None:
+        from core.hipaa_policy import assert_tool_allowed, get_active_hipaa_context
+
+        if self._hipaa_mode is not None:
+            active_mode = bool(self._hipaa_mode)
+            active_cfg = dict(self._hipaa_config or {})
+        else:
+            active_mode, active_cfg = get_active_hipaa_context()
+
+        if not active_mode:
+            return
+
+        assert_tool_allowed(
+            tool_name,
+            plugin=getattr(tool_func, "_tool_plugin", None) or infer_plugin_from_tool_name(tool_name),
+            explicit_tier=getattr(tool_func, "_hipaa_tier", None),
+            explicit_provider=getattr(tool_func, "_hipaa_provider", None),
+            hipaa_mode=True,
+            hipaa_config=active_cfg,
+            arguments=args,
+        )
 
     def get_schemas(self) -> List[Dict[str, Any]]:
         """Return standard JSON schemas for all registered tools."""
@@ -430,6 +508,7 @@ class ToolRegistry:
             )
 
         try:
+            self._enforce_hipaa_policy(tool_name, tool_func, args)
             if inspect.iscoroutinefunction(tool_func):
                 import asyncio
                 try:
@@ -508,6 +587,7 @@ class ToolRegistry:
             )
 
         try:
+            self._enforce_hipaa_policy(tool_name, tool_func, args)
             if inspect.iscoroutinefunction(tool_func):
                 res = await asyncio.wait_for(tool_func(**args), timeout=timeout)
             else:

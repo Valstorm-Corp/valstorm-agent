@@ -110,10 +110,20 @@ SECRET_PATTERNS: List[Tuple[Pattern[str], str]] = [
         re.compile(r"\b(?:AKIA|ASIA|ABIA|ACCA)[0-9A-Z]{16}\b"),
         "<REDACTED_AWS_ACCESS_KEY_ID>",
     ),
-    # Stripe API Keys
+    # Stripe API Keys (secret, publishable, and restricted keys)
     (
         re.compile(r"\b(?:sk|pk|rk)_(?:live|test)_[0-9a-zA-Z]{24,}\b"),
         "<REDACTED_STRIPE_KEY>",
+    ),
+    # DigitalOcean Tokens (Personal Access, OAuth, and Refresh tokens)
+    (
+        re.compile(r"\bdo[por]_v1_[0-9a-zA-Z]{32,}\b"),
+        "<REDACTED_DIGITALOCEAN_TOKEN>",
+    ),
+    # HubSpot Private App Tokens
+    (
+        re.compile(r"\bpat-(?:na|eu|ap)\d-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"),
+        "<REDACTED_HUBSPOT_TOKEN>",
     ),
     # Twilio API Key
     (

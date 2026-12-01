@@ -26,13 +26,15 @@ from core.keystore import KeyStore
 
 @dataclass
 class TenantRuntimeContext:
-    """Active tenant execution context for memory, skill, and profile scoping."""
+    """Active tenant execution context for memory, skill, profile, and HIPAA tool scoping."""
     token: Optional[str] = None
     base_url: Optional[str] = None
     org_id: Optional[str] = None
     user_id: Optional[str] = None
     is_cloud_mode: bool = False
     has_working_memory_injected: bool = False
+    hipaa_mode: bool = False
+    hipaa_config: Optional[Dict[str, Any]] = None
 
 
 _current_valstorm_auth: contextvars.ContextVar[Optional[Tuple[str, str]]] = contextvars.ContextVar(
@@ -57,7 +59,7 @@ def is_cloud_runtime_mode() -> bool:
     """Returns True when running in multi-tenant Cloud/serverless runtime mode."""
     mode_env = os.environ.get("VALSTORM_AGENT_MODE", "host").strip().lower()
     sb_env = os.environ.get("VALSTORM_DEFAULT_SANDBOX", "host").strip().lower()
-    return mode_env == "cloud" or sb_env in ("cloud", "e2b", "serverless")
+    return mode_env == "cloud" or sb_env in ("cloud", "e2b", "serverless", "azure_sessions", "azure")
 
 
 def extract_org_id_from_pat(token: str) -> Optional[str]:
@@ -95,6 +97,8 @@ def set_current_valstorm_auth(
     user_id: Optional[str] = None,
     is_cloud_mode: Optional[bool] = None,
     has_working_memory_injected: bool = False,
+    hipaa_mode: Optional[bool] = None,
+    hipaa_config: Optional[Dict[str, Any]] = None,
 ) -> contextvars.Token:
     """Sets the active scoped Valstorm credentials and TenantRuntimeContext for the current async task/turn."""
     if not token and not base_url:
@@ -104,7 +108,8 @@ def set_current_valstorm_auth(
     effective_url = base_url or os.environ.get("VALSTORM_BASE_URL") or os.environ.get("VALSTORM_API_URL") or "http://localhost:8010/v1"
     resolved_org = org_id
     resolved_user = user_id
-    if token and (not resolved_org or not resolved_user):
+    resolved_hipaa_mode = hipaa_mode
+    if token and (not resolved_org or not resolved_user or resolved_hipaa_mode is None):
         claims = decode_jwt_payload(token)
         if isinstance(claims, dict) and claims:
             if not resolved_org:
@@ -115,6 +120,8 @@ def set_current_valstorm_auth(
                 resolved_user = str(
                     claims.get("user_id") or claims.get("id") or claims.get("sub") or claims.get("user") or ""
                 ).strip() or None
+            if resolved_hipaa_mode is None and "hipaa_mode" in claims:
+                resolved_hipaa_mode = bool(claims.get("hipaa_mode"))
         if not resolved_org:
             resolved_org = extract_org_id_from_pat(token)
 
@@ -131,6 +138,8 @@ def set_current_valstorm_auth(
             user_id=resolved_user,
             is_cloud_mode=resolved_cloud,
             has_working_memory_injected=bool(has_working_memory_injected),
+            hipaa_mode=bool(resolved_hipaa_mode),
+            hipaa_config=dict(hipaa_config or {}) if isinstance(hipaa_config, dict) else {},
         )
     )
     return _current_valstorm_auth.set((token, effective_url) if (token and effective_url) else None)

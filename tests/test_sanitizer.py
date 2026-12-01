@@ -577,3 +577,35 @@ class TestEgressChokepointsAndPersistence:
         assert "<REDACTED_CVV>" in dump
         assert "<REDACTED_SECRET>" in dump
         assert "<REDACTED_DB_PASSWORD>" in dump
+
+
+class TestFI611ProviderTokens:
+    """Follow-up #3: FI-621 egress sanitizer covers FI-611 DigitalOcean, HubSpot PAT, and Stripe rk_live_ tokens."""
+
+    def test_redacts_digitalocean_hubspot_pat_and_stripe_restricted_keys(self):
+
+        do_pat = "dop_v1_" + "a1b2c3d4e5f60718293a4b5c6d7e8f90" * 2
+        do_oauth = "doo_v1_" + "9f8e7d6c5b4a39281706f5e4d3c2b1a0" * 2
+        do_refresh = "dor_v1_" + "11223344556677889900aabbccddeeff" * 2
+        hs_na = "pat-na1-" + "12345678-1234-1234-1234-1234567890ab"
+        hs_eu = "pat-eu1-" + "abcdef12-3456-7890-abcd-ef1234567890"
+        stripe_rk = "rk_live_" + "51RestrictedKeyExample1234567890ab"
+
+        raw = "\n".join([do_pat, do_oauth, do_refresh, hs_na, hs_eu, stripe_rk])
+        cleaned = sanitize_text(raw)
+
+        for secret in (
+            "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "9f8e7d6c5b4a39281706f5e4d3c2b1a0",
+            "11223344556677889900aabbccddeeff",
+            "12345678-1234-1234-1234-1234567890ab",
+            "abcdef12-3456-7890-abcd-ef1234567890",
+            "51RestrictedKeyExample1234567890ab",
+        ):
+            assert secret not in cleaned, f"Leaked secret fragment '{secret}' in: {cleaned}"
+
+        assert cleaned.count("<REDACTED_DIGITALOCEAN_TOKEN>") == 3
+        assert cleaned.count("<REDACTED_HUBSPOT_TOKEN>") == 2
+        assert cleaned.count("<REDACTED_STRIPE_KEY>") == 1
+        # Idempotency check
+        assert sanitize_text(cleaned) == cleaned
