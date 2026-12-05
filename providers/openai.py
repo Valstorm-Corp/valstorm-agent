@@ -83,10 +83,28 @@ class OpenAIProvider(BaseProvider):
         """Attempts to refresh token for Valstorm provider and updates the client."""
         try:
             from tools.valstorm_client import (
+                recover_local_valstorm_auth_async,
                 resolve_valstorm_auth_context,
                 refresh_valstorm_tokens_async,
+                update_current_valstorm_token,
                 log_auth_debug,
             )
+
+            # 1. Local/host recovery: checks desktop tokens.json & ~/.valstorm profiles
+            #    (bypasses request-scoped ContextVar short-circuit; strictly disabled in cloud mode).
+            recovered = await recover_local_valstorm_auth_async(
+                failed_token=self.api_key,
+                base_url=self.base_url,
+            )
+            if recovered:
+                new_access, _, _ = recovered
+                self.api_key = new_access
+                self._client = None
+                update_current_valstorm_token(new_access)
+                log_auth_debug("OpenAIProvider recovered Valstorm token via local auth storage.")
+                return True
+
+            # 2. Fallback to standard context resolution if a refresh_token is directly available
             _, base_url, refresh_token, auth_file = resolve_valstorm_auth_context()
             if not refresh_token:
                 log_auth_debug("OpenAIProvider cannot refresh: No refresh token found.")
@@ -97,6 +115,7 @@ class OpenAIProvider(BaseProvider):
                 new_access, _ = tokens
                 self.api_key = new_access
                 self._client = None
+                update_current_valstorm_token(new_access)
                 log_auth_debug("OpenAIProvider refreshed Valstorm token successfully.")
                 return True
         except Exception as e:
@@ -441,7 +460,8 @@ class OpenAIProvider(BaseProvider):
                         except Exception:
                             stream = None
                     else:
-                        stream = None
+                        # Unrecoverable 401: do not waste a duplicate non-streaming call with the same dead token
+                        raise stream_err
                 else:
                     stream = None
 

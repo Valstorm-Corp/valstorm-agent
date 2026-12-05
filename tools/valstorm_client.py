@@ -149,6 +149,20 @@ def get_current_valstorm_auth() -> Optional[Tuple[str, str]]:
     """Gets the active scoped Valstorm credentials for the current async task/turn."""
     return _current_valstorm_auth.get()
 
+
+def update_current_valstorm_token(new_token: str) -> None:
+    """Updates the active scoped ContextVar and TenantRuntimeContext in place after a token refresh."""
+    if not new_token or not str(new_token).strip():
+        return
+    clean_tok = str(new_token).strip()
+    scoped = _current_valstorm_auth.get()
+    if scoped:
+        _, existing_url = scoped
+        _current_valstorm_auth.set((clean_tok, existing_url))
+    ctx = _current_tenant_context.get()
+    if ctx is not None:
+        ctx.token = clean_tok
+
 ENV_URL_MAP = {
     "local": "http://localhost:8010/v1",
     "dev": "https://api-dev.valstorm.com/v1",
@@ -202,7 +216,12 @@ def is_jwt_expired(token: str, margin_seconds: int = 60) -> bool:
 
 def get_refresh_endpoint(base_url: str) -> str:
     """Computes correct OAuth2 refresh endpoint URL from base_url."""
-    clean = base_url.rstrip("/")
+    clean = (base_url or "http://localhost:8010/v1").rstrip("/")
+    # Strip AI gateway suffix (e.g. https://api.valstorm.com/v1/ai -> https://api.valstorm.com/v1)
+    if clean.endswith("/v1/ai"):
+        clean = clean[:-3]
+    elif clean.endswith("/ai"):
+        clean = clean[:-3]
     if clean.endswith("/v1"):
         return f"{clean}/oauth2/refresh"
     return f"{clean}/v1/oauth2/refresh"
@@ -228,9 +247,13 @@ def save_tokens_to_auth_file(
         
         is_desktop_file = "com.valstorm.app" in str(auth_file_path)
         if is_desktop_file:
-            creds["accessToken"] = access_token
+            # Tauri's AuthTokens struct uses canonical snake_case with serde alias on camelCase;
+            # remove camelCase duplicates to avoid serde duplicate-field errors.
+            creds["access_token"] = access_token
+            creds.pop("accessToken", None)
             if refresh_token:
-                creds["refreshToken"] = refresh_token
+                creds["refresh_token"] = refresh_token
+                creds.pop("refreshToken", None)
         else:
             creds["access_token"] = access_token
             if refresh_token:
@@ -537,6 +560,171 @@ def resolve_valstorm_auth_context(
     return token or "", base_url, refresh_token, auth_file_path
 
 
+def _extract_jwt_user_org(token: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """Extracts (user_id, org_id) claims from a JWT if decodable."""
+    if not token:
+        return None, None
+    claims = decode_jwt_payload(token)
+    if not isinstance(claims, dict) or not claims:
+        return None, None
+    uid = claims.get("user_id") or claims.get("id") or claims.get("sub") or claims.get("user")
+    oid = claims.get("organization_id") or claims.get("org_id") or claims.get("org")
+    return (
+        str(uid).strip() if uid else None,
+        str(oid).strip() if oid else None,
+    )
+
+
+def _iter_local_auth_candidate_files(
+    detected_env: str,
+    detected_profile: str,
+    prefer_desktop: bool = False,
+) -> List[Path]:
+    """Builds the ordered list of local CLI and Desktop token files."""
+    valstorm_dir = Path.home() / ".valstorm"
+    cli_files = [
+        valstorm_dir / f"auth_{detected_env}_{detected_profile}.json",
+        valstorm_dir / f"auth_{detected_env}_default.json",
+        valstorm_dir / f"auth_{detected_env}.json",
+        valstorm_dir / "auth_prod_default.json",
+        valstorm_dir / "auth_prod.json",
+        valstorm_dir / "auth.json",
+    ]
+    if valstorm_dir.exists():
+        for extra_path in sorted(valstorm_dir.glob("auth_*.json")):
+            if extra_path not in cli_files:
+                cli_files.append(extra_path)
+
+    desktop_files = [
+        Path.home() / "Library/Application Support/com.valstorm.app/tokens.json",
+        Path.home() / "Library/Application Support/com.valstorm.app/tokens_dev.json",
+        Path.home() / ".config/com.valstorm.app/tokens.json",
+        Path.home() / ".config/com.valstorm.app/tokens_dev.json",
+    ]
+    app_data_env = os.environ.get("APPDATA")
+    if app_data_env:
+        desktop_files.extend([
+            Path(app_data_env) / "com.valstorm.app/tokens.json",
+            Path(app_data_env) / "com.valstorm.app/tokens_dev.json",
+        ])
+
+    ordered = (desktop_files + cli_files) if prefer_desktop else (cli_files + desktop_files)
+    deduped: List[Path] = []
+    for p in ordered:
+        if p not in deduped:
+            deduped.append(p)
+    return deduped
+
+
+async def recover_local_valstorm_auth_async(
+    failed_token: Optional[str] = None,
+    base_url: Optional[str] = None,
+    env: Optional[str] = None,
+    profile: Optional[str] = None,
+) -> Optional[Tuple[str, Optional[str], Optional[Path]]]:
+    """Recovers a fresh Valstorm access token in local/host mode when a request-scoped token is expired/401.
+
+    Strictly refuses filesystem access in multi-tenant cloud runtime mode.
+    First checks if desktop/CLI storage already holds a newer non-expired JWT for the same user/org
+    (e.g. already refreshed by the desktop UI); otherwise exchanges the stored refresh_token via
+    POST /v1/oauth2/refresh and updates the active ContextVar token.
+    """
+    active_ctx = get_current_tenant_context()
+    if (active_ctx and active_ctx.is_cloud_mode) or is_cloud_runtime_mode():
+        log_auth_debug("recover_local_valstorm_auth_async skipped: cloud multi-tenant isolation active.")
+        return None
+
+    ws_config = _find_workspace_valstorm_config()
+    detected_env = (
+        (env.strip() if env and env.strip() else None)
+        or os.environ.get("VALSTORM_ENV")
+        or ws_config.get("env")
+        or "prod"
+    ).lower().strip()
+    detected_profile = (
+        (profile.strip() if profile and profile.strip() else None)
+        or os.environ.get("VALSTORM_PROFILE")
+        or ws_config.get("profile")
+        or "default"
+    ).lower().strip()
+
+    scoped_auth = get_current_valstorm_auth()
+    effective_base_url = (
+        base_url
+        or (scoped_auth[1] if scoped_auth and scoped_auth[1] else None)
+        or os.environ.get("VALSTORM_BASE_URL")
+        or os.environ.get("VALSTORM_API_URL")
+        or ENV_URL_MAP.get(detected_env, "https://api.valstorm.com/v1")
+    )
+
+    exp_uid, exp_oid = _extract_jwt_user_org(failed_token)
+    if active_ctx:
+        exp_uid = exp_uid or active_ctx.user_id
+        exp_oid = exp_oid or active_ctx.org_id
+
+    candidates = _iter_local_auth_candidate_files(detected_env, detected_profile, prefer_desktop=True)
+    refresh_candidates: List[Tuple[str, str, Path]] = []
+
+    for cand_path in candidates:
+        if not cand_path.is_file():
+            continue
+        try:
+            with open(cand_path, "r", encoding="utf-8") as f:
+                creds = json.load(f)
+            if not isinstance(creds, dict):
+                continue
+        except Exception:
+            continue
+
+        cand_tok = (
+            creds.get("access_token")
+            or creds.get("accessToken")
+            or creds.get("token")
+            or creds.get("jwt")
+            or creds.get("pat")
+        )
+        cand_tok = str(cand_tok).strip() if cand_tok and str(cand_tok).strip() else None
+        cand_ref = creds.get("refresh_token") or creds.get("refreshToken")
+        cand_ref = str(cand_ref).strip() if cand_ref and str(cand_ref).strip() else None
+
+        # Prevent cross-account token bleed locally if both JWTs carry user/org claims
+        if cand_tok and (exp_uid or exp_oid):
+            c_uid, c_oid = _extract_jwt_user_org(cand_tok)
+            if exp_uid and c_uid and c_uid != exp_uid:
+                continue
+            if exp_oid and c_oid and c_oid != exp_oid:
+                continue
+
+        # Pass 1: Disk already has a fresh, non-expired token distinct from the failed one
+        if cand_tok and cand_tok != (failed_token or "").strip() and not is_jwt_expired(cand_tok, margin_seconds=60):
+            log_auth_debug(f"Recovered already-fresh Valstorm token from {cand_path} (prefix={cand_tok[:10]}...)")
+            update_current_valstorm_token(cand_tok)
+            return cand_tok, cand_ref, cand_path
+
+        if cand_ref:
+            file_base_url = effective_base_url
+            if not base_url and not (scoped_auth and scoped_auth[1]):
+                parts = cand_path.stem.split("_")
+                if len(parts) >= 2 and parts[1] in ENV_URL_MAP:
+                    file_base_url = ENV_URL_MAP[parts[1]]
+            refresh_candidates.append((file_base_url, cand_ref, cand_path))
+
+    # Pass 2: Exchange stored refresh_token via POST /v1/oauth2/refresh
+    for ref_base_url, cand_ref, cand_path in refresh_candidates:
+        refreshed = await refresh_valstorm_tokens_async(
+            base_url=ref_base_url,
+            refresh_token=cand_ref,
+            auth_file_path=cand_path,
+        )
+        if refreshed:
+            new_access, new_refresh = refreshed
+            update_current_valstorm_token(new_access)
+            log_auth_debug(f"Recovered Valstorm token via refresh from {cand_path} (prefix={new_access[:10]}...)")
+            return new_access, new_refresh, cand_path
+
+    return None
+
+
 def resolve_valstorm_credentials(
     override_token: Optional[str] = None,
     env: Optional[str] = None,
@@ -655,22 +843,37 @@ class ValstormApiClient:
         return self._lock
 
     async def _try_refresh_token(self) -> bool:
-        """Attempts to refresh an expired access token using refresh_token."""
-        if not self.refresh_token:
-            log_auth_debug("Cannot auto-refresh token: No refresh_token available.")
-            return False
+        """Attempts to refresh an expired access token using refresh_token or local desktop/CLI auth recovery."""
+        if self.refresh_token:
+            log_auth_debug("Attempting auto-refresh of access token via POST /oauth2/refresh...")
+            tokens = await refresh_valstorm_tokens_async(
+                base_url=self.base_url,
+                refresh_token=self.refresh_token,
+                auth_file_path=self.auth_file_path,
+            )
+            if tokens:
+                self.token, self.refresh_token = tokens
+                self._get_active_client().headers["Authorization"] = f"Bearer {self.token}"
+                update_current_valstorm_token(self.token)
+                log_auth_debug(f"Auto-refresh succeeded! New access token prefix={self.token[:10]}...")
+                return True
 
-        log_auth_debug("Attempting auto-refresh of access token via POST /oauth2/refresh...")
-        tokens = await refresh_valstorm_tokens_async(
+        recovered = await recover_local_valstorm_auth_async(
+            failed_token=self.token,
             base_url=self.base_url,
-            refresh_token=self.refresh_token,
-            auth_file_path=self.auth_file_path,
         )
-        if tokens:
-            self.token, self.refresh_token = tokens
+        if recovered:
+            new_tok, new_ref, new_path = recovered
+            self.token = new_tok
+            if new_ref:
+                self.refresh_token = new_ref
+            if new_path:
+                self.auth_file_path = new_path
             self._get_active_client().headers["Authorization"] = f"Bearer {self.token}"
-            log_auth_debug(f"Auto-refresh succeeded! New access token prefix={self.token[:10]}...")
+            log_auth_debug(f"Local auth recovery succeeded! New access token prefix={self.token[:10]}...")
             return True
+
+        log_auth_debug("Cannot auto-refresh token: No refresh_token available and local recovery failed.")
         return False
 
     async def _attempt_refresh(self, context: str):

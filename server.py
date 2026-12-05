@@ -66,6 +66,7 @@ from tools.developer_tools import register_developer_tools
 from tools.memory_tool import register_memory_tools
 from tools.valstorm_client import (
     ValstormApiClient,
+    get_current_valstorm_auth,
     resolve_valstorm_auth_context,
     set_current_valstorm_auth,
 )
@@ -618,6 +619,10 @@ async def _sync_turn_to_valstorm(
     This ensures that even if UI tabs close, WebSocket connections drop, or the client navigates away,
     the background runtime daemon autonomously persists the assistant message and updates token counters.
     """
+    scoped_auth = get_current_valstorm_auth()
+    if scoped_auth and scoped_auth[0]:
+        valstorm_token = scoped_auth[0]
+
     effective_base_url = valstorm_base_url or os.environ.get("VALSTORM_BASE_URL") or os.environ.get("VALSTORM_API_URL")
     sync_override = (
         desktop_sync_url
@@ -707,6 +712,23 @@ async def _sync_turn_to_valstorm(
                     if res.status_code in (200, 201):
                         logger.info(f"[{run_id}] Autonomous Valstorm sync succeeded on attempt {attempt} ({cand_endpoint})")
                         return
+                    elif res.status_code == 401:
+                        logger.warning(
+                            f"[{run_id}] Autonomous Valstorm sync attempt {attempt} ({cand_endpoint}) returned HTTP 401; attempting local token recovery..."
+                        )
+                        try:
+                            from tools.valstorm_client import recover_local_valstorm_auth_async
+                            recovered = await recover_local_valstorm_auth_async(
+                                failed_token=valstorm_token,
+                                base_url=cand_base,
+                            )
+                            if recovered and recovered[0]:
+                                valstorm_token = recovered[0]
+                                headers["Authorization"] = (
+                                    valstorm_token if valstorm_token.startswith("Bearer ") else f"Bearer {valstorm_token}"
+                                )
+                        except Exception:
+                            pass
                     else:
                         logger.warning(
                             f"[{run_id}] Autonomous Valstorm sync attempt {attempt} ({cand_endpoint}) returned HTTP {res.status_code}: {res.text[:200]}"
@@ -949,12 +971,27 @@ async def _execute_agent_run(
             if isinstance(wm_dict, dict) and wm_dict.get("formatted_prompt_block"):
                 has_wm = True
 
+        is_cloud_run = bool(exec_env in ("cloud", "e2b", "serverless", "azure_sessions", "azure") or cloud_server)
+        if not is_cloud_run and valstorm_token:
+            try:
+                from tools.valstorm_client import is_jwt_expired, recover_local_valstorm_auth_async
+                if is_jwt_expired(valstorm_token, margin_seconds=60):
+                    recovered = await recover_local_valstorm_auth_async(
+                        failed_token=valstorm_token,
+                        base_url=valstorm_base_url,
+                    )
+                    if recovered and recovered[0]:
+                        logger.info(f"[{run_id}] Proactively replaced expired incoming Valstorm token before run start.")
+                        valstorm_token = recovered[0]
+            except Exception as _proactive_err:
+                logger.debug(f"[{run_id}] Proactive local token recovery skipped: {_proactive_err}")
+
         auth_tok = set_current_valstorm_auth(
             valstorm_token,
             valstorm_base_url,
             org_id=str(ctx_org_id) if ctx_org_id else None,
             user_id=str(ctx_user_id) if ctx_user_id else None,
-            is_cloud_mode=(exec_env in ("cloud", "e2b", "serverless", "azure_sessions", "azure") or cloud_server),
+            is_cloud_mode=is_cloud_run,
             has_working_memory_injected=has_wm,
             hipaa_mode=ctx_hipaa_mode,
             hipaa_config=ctx_hipaa_config,
