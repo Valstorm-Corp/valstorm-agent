@@ -365,6 +365,39 @@ class TestReActAndServerAutoTuneIntegration:
         ]
 
     @pytest.mark.asyncio
+    async def test_disabling_autotune_clears_stale_autotune_metadata_and_restores_model(self):
+        reg = ToolRegistry()
+        prov = _RecordingProvider()
+        engine = ReActEngine(provider=prov, tools=reg)
+        session = SessionState(
+            session_id="aich_stale_autotune_test",
+            active_provider="gemini",
+            active_model="gemini-flash-lite-latest",
+            metadata={
+                "auto_tune": True,
+                "last_autotune_model": "gemini-flash-lite-latest",
+                "last_autotune_decision": {"tier": "worker", "model": "gemini-flash-lite-latest"},
+                "last_routed_thinking_level": "none",
+            },
+        )
+
+        # Explicitly disable Auto-Tune and run on gemini-4-neon
+        async for _ in engine.run_turn_stream(
+            session=session,
+            user_input="Hello!",
+            model="gemini-4-neon",
+            auto_tune=False,
+        ):
+            pass
+
+        assert prov.calls[-1]["model"] == "gemini-4-neon"
+        assert session.active_model == "gemini-4-neon"
+        assert "last_autotune_model" not in session.metadata
+        assert "last_autotune_decision" not in session.metadata
+        assert "last_routed_thinking_level" not in session.metadata
+        assert session.messages[-1].model == "gemini-4-neon"
+
+    @pytest.mark.asyncio
     async def test_daemon_autotune_message_endpoint(self):
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as ac:

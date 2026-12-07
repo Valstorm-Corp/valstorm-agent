@@ -332,6 +332,13 @@ class ReActEngine:
             if str(raw_req_model or "").strip().lower() in ("auto", "autotune")
             else (raw_req_model or "gemini-flash-latest")
         )
+        if not is_auto_tune:
+            session.metadata.pop("last_autotune_model", None)
+            session.metadata.pop("last_autotune_decision", None)
+            if str((session.metadata or {}).get("reasoning_effort") or "").strip().lower() != "adaptive":
+                session.metadata.pop("last_routed_thinking_level", None)
+            if target_model:
+                session.active_model = target_model
         locked_turn_tier = "reasoner"
         locked_turn_model = target_model or "gemini-flash-latest"
         locked_deferred_effort: Optional[str] = None

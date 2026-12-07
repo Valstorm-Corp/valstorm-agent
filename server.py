@@ -1142,11 +1142,16 @@ async def _execute_agent_run(
                 sys_prompt = WorkspaceContextManager(workdir=effective_workdir, memory_store=memory_store).build_system_prompt(profile=profile_cfg, user_context=payload.user_context)
 
             session.add_message(Message(role="system", content=sys_prompt, model=target_model, provider=resolved_provider))
-        elif session.messages and session.messages[0].role == "system" and not has_custom_override:
-            # Keep system environment context (such as active OS target & working directory) fresh across turns
-            session.messages[0].content = WorkspaceContextManager(
-                workdir=effective_workdir, memory_store=memory_store
-            ).build_system_prompt(profile=profile_cfg, user_context=payload.user_context)
+        else:
+            if target_model:
+                session.active_model = target_model
+            if resolved_provider:
+                session.active_provider = resolved_provider
+            if session.messages and session.messages[0].role == "system" and not has_custom_override:
+                # Keep system environment context (such as active OS target & working directory) fresh across turns
+                session.messages[0].content = WorkspaceContextManager(
+                    workdir=effective_workdir, memory_store=memory_store
+                ).build_system_prompt(profile=profile_cfg, user_context=payload.user_context)
 
         if (
             desktop_ui_active
@@ -1526,8 +1531,16 @@ async def _execute_agent_run(
         logger.info(
             f"[{run_id}] Run finished successfully | total tokens: {input_tokens + output_tokens}"
         )
+        turn_auto_tune_active = bool(
+            (session.metadata or {}).get("auto_tune")
+            or str(target_model or "").strip().lower() in ("auto", "autotune")
+            or str((session.metadata or {}).get("reasoning_effort") or "").strip().lower() in ("auto", "autotune")
+            or os.environ.get("VALSTORM_AUTO_TUNE", "").strip().lower() in ("1", "true", "yes")
+        )
         resolved_model_str = _optional_non_empty_string(
-            (session.metadata or {}).get("last_autotune_model") or session.active_model or target_model
+            ((session.metadata or {}).get("last_autotune_model") if turn_auto_tune_active else None)
+            or session.active_model
+            or target_model
         )
         resolved_prov_str = _optional_non_empty_string(resolved_provider)
 
@@ -1590,7 +1603,7 @@ async def _execute_agent_run(
             "model": resolved_model_str,
             "provider": resolved_prov_str,
         }
-        if (session.metadata or {}).get("last_autotune_decision"):
+        if turn_auto_tune_active and (session.metadata or {}).get("last_autotune_decision"):
             completed_event["auto_tune"] = session.metadata["last_autotune_decision"]
         if tool_calls_list:
             completed_event["tool_calls"] = tool_calls_list
