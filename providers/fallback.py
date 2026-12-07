@@ -604,6 +604,7 @@ def build_fallback_chain(
     (DigitalOcean, Gemini, OpenAI, Anthropic) without requiring 'fallback' to be specified as provider.
     """
     from providers import resolve_provider_instance
+    from providers.policy import ProviderBlockedError, assert_provider_allowed, is_provider_allowed
 
     ks = keystore or KeyStore()
     t_norm = tier.strip().lower()
@@ -613,13 +614,24 @@ def build_fallback_chain(
     effective_enable_fallback = enable_fallback and not disable_env
 
     if custom_specs:
-        specs = custom_specs
+        specs = list(custom_specs)
     elif t_norm in ("thinker", "architect", "tier1"):
-        specs = DEFAULT_THINKER_CASCADE_SPECS
+        specs = list(DEFAULT_THINKER_CASCADE_SPECS)
     elif t_norm in ("worker", "micro", "tier3"):
-        specs = DEFAULT_WORKER_CASCADE_SPECS
+        specs = list(DEFAULT_WORKER_CASCADE_SPECS)
     else:
-        specs = DEFAULT_REASONER_CASCADE_SPECS
+        specs = list(DEFAULT_REASONER_CASCADE_SPECS)
+
+    # Prepend Azure AI Foundry as a BAA-covered backup tier whenever configured & allowed
+    if not any(s.get("provider", "").lower() in ("azure", "azure-ai-foundry", "azure-openai") for s in specs):
+        az_endpoint = os.environ.get("AZURE_AI_FOUNDRY_ENDPOINT") or os.environ.get("AZURE_OPENAI_ENDPOINT")
+        if az_endpoint:
+            az_model = (
+                os.environ.get("AZURE_AI_FOUNDRY_MODEL")
+                or os.environ.get("AZURE_OPENAI_DEPLOYMENT")
+                or "gpt-4o"
+            )
+            specs.insert(0, {"provider": "azure", "model": az_model, "label": f"Azure AI Foundry ({az_model})"})
 
     active_tiers: List[FallbackTier] = []
 
@@ -628,6 +640,8 @@ def build_fallback_chain(
     tier1_model = primary_model
     explicit_key = kwargs.pop("api_key", None)
     if p_norm and p_norm not in ("fallback", "cascade", "chained"):
+        # Fail fast if the explicitly requested primary provider is blocked by feature flags (FI-688).
+        assert_provider_allowed(p_norm)
         primary_key = explicit_key
         primary_source: Optional[str] = "explicit argument" if explicit_key else None
         if not primary_key and p_norm == "valstorm":
@@ -663,6 +677,8 @@ def build_fallback_chain(
                     key_source=primary_source,
                 )
             )
+        except ProviderBlockedError:
+            raise
         except Exception as err:
             logger.warning(f"Could not initialize primary provider '{p_norm}': {err}")
 
@@ -671,6 +687,13 @@ def build_fallback_chain(
         for spec in specs:
             spec_p = spec["provider"].lower()
             spec_m = spec["model"].lower()
+
+            # Enforce provider policy & FI-688 DigitalOcean kill-switch before resolving keys
+            spec_backend = "aistudio" if spec_p in _AISTUDIO_NAMES else None
+            allowed, block_reason = is_provider_allowed(spec_p, backend=spec_backend)
+            if not allowed:
+                logger.debug(f"Skipping tier '{spec.get('label', spec_p)}' - {block_reason}")
+                continue
 
             # Skip if same provider family as primary (e.g. don't failover from Gemini to Gemini)
             if p_norm and spec_p == p_norm:

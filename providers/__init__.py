@@ -11,6 +11,14 @@ from providers.base import BaseProvider
 from providers.gemini import GeminiProvider
 from providers.openai import OpenAIProvider
 from providers.anthropic import AnthropicProvider
+from providers.policy import (
+    ProviderBlockedError,
+    assert_provider_allowed,
+    canonical_provider_family,
+    get_allowed_providers,
+    is_do_llm_allowed,
+    is_provider_allowed,
+)
 from providers.fallback import (
     ChainedFallbackProvider,
     FallbackTier,
@@ -138,14 +146,50 @@ def resolve_provider_instance(
         chain = build_fallback_chain(tier=tier, **kwargs)
         return chain, (model or chain.active_tier.model), "fallback"
 
-    if p_norm in ("gemini", "google", "aistudio", "ai-studio", "vertex", "geap"):
+    if p_norm in ("gemini", "google", "aistudio", "ai-studio", "gemini-aistudio", "vertex", "geap"):
         chosen_model = model or "gemini-flash-latest"
-        backend = None
-        if p_norm in ("aistudio", "ai-studio"):
+        backend = kwargs.pop("backend", None)
+        if p_norm in ("aistudio", "ai-studio", "gemini-aistudio"):
             backend = "aistudio"
         elif p_norm in ("vertex", "geap"):
             backend = "vertex"
+        else:
+            # If VALSTORM_ALLOWED_AI_PROVIDERS allows vertex without aistudio, lock gemini to Vertex/GEAP
+            allowed = get_allowed_providers()
+            if backend is None and allowed is not None and "vertex" in allowed and "aistudio" not in allowed:
+                backend = "vertex"
+        assert_provider_allowed(p_norm, backend=backend)
         return GeminiProvider(api_key=api_key, default_model=chosen_model, backend=backend, **kwargs), chosen_model, "gemini"
+
+    if p_norm in ("azure", "azure-openai", "azure_openai", "azure-ai-foundry", "azure_ai_foundry", "azure-foundry", "foundry"):
+        assert_provider_allowed("azure")
+        target_base_url = (
+            base_url
+            or os.environ.get("AZURE_AI_FOUNDRY_ENDPOINT")
+            or os.environ.get("AZURE_OPENAI_ENDPOINT")
+        )
+        chosen_model = (
+            model
+            or os.environ.get("AZURE_AI_FOUNDRY_MODEL")
+            or os.environ.get("AZURE_OPENAI_DEPLOYMENT")
+            or "gpt-4o"
+        )
+        resolved_azure_key = (
+            api_key
+            or os.environ.get("AZURE_AI_FOUNDRY_API_KEY")
+            or os.environ.get("AZURE_OPENAI_API_KEY")
+            or os.environ.get("AZURE_AI_API_KEY")
+        )
+        provider = OpenAIProvider(
+            api_key=resolved_azure_key,
+            default_model=chosen_model,
+            base_url=target_base_url,
+            provider_name="azure",
+            **kwargs,
+        )
+        return provider, chosen_model, "azure"
+
+    assert_provider_allowed(p_norm)
 
     if p_norm in ("anthropic", "claude", "anthropic-geap"):
         chosen_model = model or "claude-sonnet-5-5"
@@ -252,6 +296,12 @@ __all__ = [
     "DEFAULT_WORKER_CASCADE_SPECS",
     "OPENAI_COMPATIBLE_PRESETS",
     "resolve_provider_instance",
+    "ProviderBlockedError",
+    "assert_provider_allowed",
+    "canonical_provider_family",
+    "get_allowed_providers",
+    "is_do_llm_allowed",
+    "is_provider_allowed",
     "is_retryable_error",
     "compute_backoff_delay",
     "execute_with_retry",

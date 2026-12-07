@@ -30,6 +30,9 @@ logger = logging.getLogger("vsagent.tools.vision")
 _VISION_PROVIDER_OVERRIDE: contextvars.ContextVar[Optional[Any]] = contextvars.ContextVar(
     "_VISION_PROVIDER_OVERRIDE", default=None
 )
+_ACTIVE_VISION_PROVIDER: contextvars.ContextVar[Optional[Any]] = contextvars.ContextVar(
+    "_ACTIVE_VISION_PROVIDER", default=None
+)
 
 
 def set_vision_provider_override(provider: Optional[Any]) -> None:
@@ -37,37 +40,138 @@ def set_vision_provider_override(provider: Optional[Any]) -> None:
     _VISION_PROVIDER_OVERRIDE.set(provider)
 
 
+def set_active_vision_provider(provider: Optional[Any]) -> contextvars.Token:
+    """Binds the active ReActEngine provider for nested vision tool execution."""
+    return _ACTIVE_VISION_PROVIDER.set(provider)
+
+
+def reset_active_vision_provider(token: contextvars.Token) -> None:
+    """Resets the active ReActEngine provider contextvar after tool execution."""
+    _ACTIVE_VISION_PROVIDER.reset(token)
+
+
+def _get_scoped_valstorm_auth() -> Optional[Tuple[str, str]]:
+    """Returns request-scoped (token, base_url) for the Valstorm AI gateway if active."""
+    try:
+        from tools.valstorm_client import get_current_valstorm_auth
+        return get_current_valstorm_auth()
+    except Exception:
+        return None
+
+
+def _is_hipaa_mode_active() -> bool:
+    """Checks whether HIPAA mode is active in the current execution context."""
+    try:
+        from core.hipaa_policy import is_active_hipaa_context
+        return bool(is_active_hipaa_context())
+    except Exception:
+        return False
+
+
+def _get_vision_providers(
+    preferred_provider: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> List[Tuple[Any, str, str]]:
+    """Returns an ordered list of (provider_instance, provider_name, model_name) candidates.
+
+    Resolution order:
+      1. Explicit `_VISION_PROVIDER_OVERRIDE` (tests/benchmarks).
+      2. Active runtime provider (`_ACTIVE_VISION_PROVIDER`, propagated from ReActEngine).
+      3. Request-scoped Valstorm Managed AI Gateway (`backend="valstorm"`).
+      4. Direct GCP Vertex AI / GEAP (`backend="vertex"` on `location="us"` by default)
+         whenever enterprise credentials are configured (no AI Studio key required).
+      5. KeyStore BYOK providers (`gemini` via AI Studio, `openai`, `anthropic`) — skipped
+         when `hipaa_mode` is active to remain fail-closed inside BAA boundaries.
+    """
+    vision_model = (os.getenv("VALSTORM_VISION_MODEL") or "gemini-flash-latest").strip()
+
+    override = _VISION_PROVIDER_OVERRIDE.get()
+    if override is not None:
+        return [(override, "custom", getattr(override, "default_model", None) or vision_model)]
+
+    candidates: List[Tuple[Any, str, str]] = []
+    hipaa_active = _is_hipaa_mode_active()
+    from providers.policy import is_provider_allowed
+
+    # 1. Active ReActEngine provider (already configured for the session/org)
+    active = _ACTIVE_VISION_PROVIDER.get()
+    if active is not None and (hasattr(active, "generate") or hasattr(active, "generate_response")):
+        active_name = getattr(active, "provider_name", None) or "active"
+        active_model = getattr(active, "default_model", None) or vision_model
+        candidates.append((active, str(active_name), str(active_model)))
+
+    # 2. Request-scoped Valstorm Managed AI Gateway
+    scoped_auth = _get_scoped_valstorm_auth()
+    if scoped_auth and scoped_auth[0] and scoped_auth[1] and is_provider_allowed("valstorm")[0]:
+        from providers.gemini import GeminiProvider
+        token, base_url = scoped_auth
+        ai_base = base_url.rstrip("/")
+        if not ai_base.endswith("/ai"):
+            ai_base = f"{ai_base}/ai"
+        candidates.append((
+            GeminiProvider(api_key=token, backend="valstorm", valstorm_base_url=ai_base),
+            "valstorm",
+            vision_model,
+        ))
+
+    # 3. Direct Vertex AI / GEAP (works without GEMINI_API_KEY and is HIPAA BAA-covered on `us`)
+    from providers.gemini import GeminiProvider
+    if GeminiProvider.is_enterprise_mode() and is_provider_allowed("gemini", backend="vertex")[0]:
+        candidates.append((GeminiProvider(backend="vertex"), "gemini", vision_model))
+
+    # 4. Azure AI Foundry (HIPAA BAA-covered when endpoint + key are configured and allowed)
+    if is_provider_allowed("azure")[0]:
+        az_endpoint = os.getenv("AZURE_AI_FOUNDRY_ENDPOINT") or os.getenv("AZURE_OPENAI_ENDPOINT")
+        az_key = KeyStore().get_api_key("azure")
+        if az_endpoint and az_key:
+            from providers.openai import OpenAIProvider
+            az_model = (
+                os.getenv("AZURE_AI_FOUNDRY_MODEL")
+                or os.getenv("AZURE_OPENAI_DEPLOYMENT")
+                or "gpt-4o"
+            )
+            candidates.append((
+                OpenAIProvider(api_key=az_key, default_model=az_model, base_url=az_endpoint, provider_name="azure"),
+                "azure",
+                az_model,
+            ))
+
+    # 5. KeyStore fallback (strictly skipped under hipaa_mode or when blocked by VALSTORM_ALLOWED_AI_PROVIDERS)
+    if not hipaa_active:
+        keystore = KeyStore()
+        order = []
+        if preferred_provider:
+            order.append(preferred_provider.lower())
+        for p in ["gemini", "openai", "anthropic"]:
+            if p not in order:
+                order.append(p)
+
+        for prov in order:
+            resolved_key = keystore.get_api_key(prov, override_key=api_key if prov == preferred_provider else None)
+            if resolved_key:
+                if prov in ("gemini", "google"):
+                    if is_provider_allowed("gemini", backend="aistudio")[0]:
+                        candidates.append((GeminiProvider(api_key=resolved_key, backend="aistudio"), "gemini", vision_model))
+                elif prov in ("openai", "chatgpt"):
+                    if is_provider_allowed("openai")[0]:
+                        from providers.openai import OpenAIProvider
+                        candidates.append((OpenAIProvider(api_key=resolved_key), "openai", "gpt-4o"))
+                elif prov in ("anthropic", "claude"):
+                    if is_provider_allowed("anthropic")[0]:
+                        from providers.anthropic import AnthropicProvider
+                        candidates.append((AnthropicProvider(api_key=resolved_key), "anthropic", "claude-sonnet-4-5"))
+
+    return candidates
+
+
 def _get_vision_provider(
     preferred_provider: Optional[str] = None,
     api_key: Optional[str] = None,
 ) -> Tuple[Optional[Any], str, str]:
-    """Resolves provider instance, provider name, and default vision model name."""
-    override = _VISION_PROVIDER_OVERRIDE.get()
-    if override is not None:
-        return override, "custom", getattr(override, "default_model", None) or "gemini-flash-latest"
-
-    keystore = KeyStore()
-
-    order = []
-    if preferred_provider:
-        order.append(preferred_provider.lower())
-    for p in ["gemini", "openai", "anthropic"]:
-        if p not in order:
-            order.append(p)
-
-    for prov in order:
-        resolved_key = keystore.get_api_key(prov, override_key=api_key if prov == preferred_provider else None)
-        if resolved_key:
-            if prov in ("gemini", "google"):
-                from providers.gemini import GeminiProvider
-                return GeminiProvider(api_key=resolved_key), "gemini", "gemini-flash-latest"
-            elif prov in ("openai", "chatgpt"):
-                from providers.openai import OpenAIProvider
-                return OpenAIProvider(api_key=resolved_key), "openai", "gpt-4o"
-            elif prov in ("anthropic", "claude"):
-                from providers.anthropic import AnthropicProvider
-                return AnthropicProvider(api_key=resolved_key), "anthropic", "claude-sonnet-4-5"
-
+    """Resolves primary provider instance, provider name, and default vision model name."""
+    candidates = _get_vision_providers(preferred_provider=preferred_provider, api_key=api_key)
+    if candidates:
+        return candidates[0]
     return None, "", ""
 
 
@@ -217,31 +321,35 @@ async def analyze_image(
                 "UI components, text content, colors, and any visual defects or errors."
             )
 
-        # Multimodal LLM Vision Call
-        provider_inst, prov_name, default_model = _get_vision_provider()
+        # Multimodal LLM Vision Call (iterates ordered candidates on failure)
+        candidates = _get_vision_providers()
 
-        if provider_inst is not None:
-            try:
-                msg = Message(
-                    role="user",
-                    content=instruction,
-                    images=[str(target_path)],
-                )
-                if hasattr(provider_inst, "generate"):
-                    res = await provider_inst.generate([msg], model=default_model)
-                    response_msg = res[0] if isinstance(res, tuple) else res
-                elif hasattr(provider_inst, "generate_response"):
-                    res = await provider_inst.generate_response([msg], model=default_model)
-                    response_msg = res[0] if isinstance(res, tuple) else res
-                else:
-                    raise AttributeError(f"Provider {prov_name} has no generate method")
-                body = getattr(response_msg, "content", None) or str(response_msg)
+        if candidates:
+            errors: List[str] = []
+            msg = Message(
+                role="user",
+                content=instruction,
+                images=[str(target_path)],
+            )
+            for provider_inst, prov_name, default_model in candidates:
+                try:
+                    if hasattr(provider_inst, "generate"):
+                        res = await provider_inst.generate([msg], model=default_model)
+                        response_msg = res[0] if isinstance(res, tuple) else res
+                    elif hasattr(provider_inst, "generate_response"):
+                        res = await provider_inst.generate_response([msg], model=default_model)
+                        response_msg = res[0] if isinstance(res, tuple) else res
+                    else:
+                        raise AttributeError(f"Provider {prov_name} has no generate method")
+                    body = getattr(response_msg, "content", None) or str(response_msg)
 
-                return f"🖼️ [Visual Analysis - {prov_name.capitalize()} Vision]\nFile: {header_meta}\n\n{body}"
-            except Exception as e:
-                logger_err = str(e)
+                    return f"🖼️ [Visual Analysis - {prov_name.capitalize()} Vision]\nFile: {header_meta}\n\n{body}"
+                except Exception as e:
+                    logger.warning("Vision provider %s (%s) failed: %s", prov_name, default_model, e)
+                    errors.append(f"{prov_name}: {e}")
+            logger_err = " | ".join(errors) if errors else "All vision providers failed."
         else:
-            logger_err = "No cloud multimodal API key configured (GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY)."
+            logger_err = "No cloud multimodal provider configured (Vertex/GEAP, Valstorm Gateway, GEMINI_API_KEY, OPENAI_API_KEY, or ANTHROPIC_API_KEY)."
 
         # Fallback to macOS Apple Vision OCR
         ocr_text = await asyncio.to_thread(_macos_native_ocr, target_path)

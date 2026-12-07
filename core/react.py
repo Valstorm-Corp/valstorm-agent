@@ -192,6 +192,14 @@ class ReActEngine:
         args = tool_call.arguments or {}
         start_t = time.perf_counter()
 
+        vision_token = None
+        if self.provider is not None:
+            try:
+                from tools.vision_tool import set_active_vision_provider
+                vision_token = set_active_vision_provider(self.provider)
+            except Exception:
+                vision_token = None
+
         try:
             if hasattr(self.tools, "execute_async"):
                 res = await self.tools.execute_async(name, args, call_id=tool_call.id)
@@ -287,6 +295,13 @@ class ReActEngine:
                 duration_ms=dur_ms,
                 payload_bytes=len(err_msg.encode("utf-8")),
             )
+        finally:
+            if vision_token is not None:
+                try:
+                    from tools.vision_tool import reset_active_vision_provider
+                    reset_active_vision_provider(vision_token)
+                except Exception:
+                    pass
 
     async def run_turn_stream(
         self,

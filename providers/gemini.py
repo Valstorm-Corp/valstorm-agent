@@ -127,10 +127,12 @@ class GeminiProvider(BaseProvider):
             return False
         if explicit in ("vertex", "enterprise", "geap"):
             return True
-        if os.getenv("GOOGLE_GENAI_USE_ENTERPRISE", "").lower() in ("true", "1", "yes"):
+        use_ent = os.getenv("GOOGLE_GENAI_USE_ENTERPRISE", "").strip().lower()
+        use_vtx = os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip().lower()
+        if use_ent in ("true", "1", "yes") or use_vtx in ("true", "1", "yes"):
             return True
-        if os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").lower() in ("true", "1", "yes"):
-            return True
+        if use_ent in ("false", "0", "no") or use_vtx in ("false", "0", "no"):
+            return False
         if os.getenv("GOOGLE_APPLICATION_CREDENTIALS_JSON"):
             return True
         gac = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
@@ -414,12 +416,14 @@ class GeminiProvider(BaseProvider):
 
         if use_vertex:
             creds = None
+            sa_project_id = None
             gac_json = os.getenv("GOOGLE_APPLICATION_CREDENTIALS_JSON")
             if gac_json:
                 try:
                     import json
                     from google.oauth2.service_account import Credentials
                     info = json.loads(gac_json)
+                    sa_project_id = info.get("project_id")
                     creds = Credentials.from_service_account_info(
                         info,
                         scopes=["https://www.googleapis.com/auth/cloud-platform"]
@@ -433,15 +437,26 @@ class GeminiProvider(BaseProvider):
                 if os.path.isfile(default_sa):
                     os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = default_sa
 
+            if not sa_project_id:
+                gac_path = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+                if gac_path and os.path.isfile(gac_path):
+                    try:
+                        import json
+                        with open(gac_path, "r", encoding="utf-8") as _f:
+                            sa_project_id = json.load(_f).get("project_id")
+                    except Exception:
+                        pass
+
             project = (
                 os.getenv("GOOGLE_CLOUD_PROJECT")
                 or os.getenv("VALSTORM_GCP_PROJECT")
+                or sa_project_id
                 or "valstorm-gemini"
             )
             location = (
                 os.getenv("GOOGLE_CLOUD_LOCATION")
                 or os.getenv("VALSTORM_GCP_LOCATION")
-                or "us-central1"
+                or "us"
             )
             client_kwargs = {
                 "vertexai": True,
@@ -777,6 +792,11 @@ class GeminiProvider(BaseProvider):
 
         if final_contents and final_contents[0].role != "user":
             final_contents.insert(0, types.Content(role="user", parts=[types.Part(text="[Session resumed]")]))
+
+        # FI-688: Vertex AI / Gemini rejects requests ending on a model turn with:
+        # 400 INVALID_ARGUMENT: "Requests ending with a model turn are not supported."
+        if final_contents and final_contents[-1].role == "model":
+            final_contents.append(types.Content(role="user", parts=[types.Part(text="Continue.")]))
 
         return system_instruction, final_contents
 

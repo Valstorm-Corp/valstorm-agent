@@ -26,6 +26,15 @@ def test_gemini_enterprise_mode_detection(monkeypatch):
     assert GeminiProvider.is_enterprise_mode() is True
 
 
+def test_gemini_enterprise_mode_explicit_false_blocks_sa_autodetect(monkeypatch):
+    monkeypatch.delenv("VALSTORM_GEMINI_BACKEND", raising=False)
+    monkeypatch.setenv("GOOGLE_GENAI_USE_ENTERPRISE", "false")
+    monkeypatch.delenv("GOOGLE_GENAI_USE_VERTEXAI", raising=False)
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS_JSON", '{"project_id": "valstorm-gemini"}')
+
+    assert GeminiProvider.is_enterprise_mode() is False
+
+
 def test_gemini_provider_client_initialization_enterprise(monkeypatch):
     monkeypatch.setenv("GOOGLE_GENAI_USE_ENTERPRISE", "true")
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "valstorm-gemini")
@@ -41,7 +50,7 @@ def test_gemini_provider_client_initialization_enterprise(monkeypatch):
         )
 
 
-def test_gemini_provider_client_default_location_is_us_central1(monkeypatch):
+def test_gemini_provider_client_default_location_is_us(monkeypatch):
     monkeypatch.setenv("GOOGLE_GENAI_USE_ENTERPRISE", "true")
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "valstorm-gemini")
     monkeypatch.delenv("GOOGLE_CLOUD_LOCATION", raising=False)
@@ -53,7 +62,33 @@ def test_gemini_provider_client_default_location_is_us_central1(monkeypatch):
         mock_client_cls.assert_called_once_with(
             vertexai=True,
             project="valstorm-gemini",
-            location="us-central1",
+            location="us",
+        )
+
+
+def test_gemini_provider_client_uses_sa_project_id_when_env_unset(monkeypatch):
+    import json
+
+    monkeypatch.setenv("GOOGLE_GENAI_USE_ENTERPRISE", "true")
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("VALSTORM_GCP_PROJECT", raising=False)
+    monkeypatch.delenv("GOOGLE_CLOUD_LOCATION", raising=False)
+    monkeypatch.delenv("VALSTORM_GCP_LOCATION", raising=False)
+    monkeypatch.setenv(
+        "GOOGLE_APPLICATION_CREDENTIALS_JSON",
+        json.dumps({"project_id": "custom-geap-proj", "client_email": "a@b.iam", "private_key": "k"}),
+    )
+
+    fake_creds = MagicMock()
+    with patch("google.oauth2.service_account.Credentials.from_service_account_info", return_value=fake_creds), \
+         patch("google.genai.Client") as mock_client_cls:
+        provider = GeminiProvider()
+        provider._get_client()
+        mock_client_cls.assert_called_once_with(
+            vertexai=True,
+            project="custom-geap-proj",
+            location="us",
+            credentials=fake_creds,
         )
 
 

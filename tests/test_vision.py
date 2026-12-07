@@ -347,6 +347,101 @@ def test_resolve_image_source_enforces_max_inline_media_bytes(tmp_path, monkeypa
     assert resolve_image_source(str(oversized_png)) is None
 
 
+@pytest.mark.asyncio
+async def test_vision_provider_prefers_active_provider_and_falls_back_on_404(sample_image_file, monkeypatch):
+    from tools.vision_tool import (
+        _get_vision_providers,
+        analyze_image,
+        set_active_vision_provider,
+        reset_active_vision_provider,
+    )
+
+    class FailingProvider:
+        provider_name = "vertex"
+        default_model = "gemini-4-hydrogen"
+
+        async def generate(self, messages, model=None, **kwargs):
+            raise RuntimeError("404 NOT_FOUND: Publisher Model not found")
+
+    class WorkingProvider:
+        provider_name = "valstorm"
+        default_model = "gemini-flash-latest"
+
+        async def generate(self, messages, model=None, **kwargs):
+            return Message(role="assistant", content="Recovered via fallback vision provider"), None
+
+    monkeypatch.setattr(
+        "tools.vision_tool._get_vision_providers",
+        lambda preferred_provider=None, api_key=None: [
+            (FailingProvider(), "vertex", "gemini-4-hydrogen"),
+            (WorkingProvider(), "valstorm", "gemini-flash-latest"),
+        ],
+    )
+    out = await analyze_image(path=str(sample_image_file), prompt="Inspect")
+    assert "Recovered via fallback vision provider" in out
+    assert "Valstorm Vision" in out
+
+
+def test_vision_providers_include_vertex_without_aistudio_key_and_respect_hipaa(monkeypatch):
+    from tools.vision_tool import _get_vision_providers, set_vision_provider_override
+    from providers.gemini import GeminiProvider
+
+    set_vision_provider_override(None)
+    monkeypatch.setattr("tools.vision_tool.KeyStore.get_api_key", lambda self, prov, override_key=None: None)
+    monkeypatch.setattr("tools.vision_tool._get_scoped_valstorm_auth", lambda: None)
+    monkeypatch.setattr(GeminiProvider, "is_enterprise_mode", staticmethod(lambda: True))
+    monkeypatch.setattr("tools.vision_tool._is_hipaa_mode_active", lambda: False)
+
+    candidates = _get_vision_providers()
+    assert len(candidates) == 1
+    inst, name, model = candidates[0]
+    assert name == "gemini"
+    assert isinstance(inst, GeminiProvider)
+    assert inst.backend == "vertex"
+    assert model == "gemini-flash-latest"
+
+    # When hipaa_mode is active, non-BAA KeyStore providers (AI Studio, OpenAI, Anthropic) must be excluded
+    monkeypatch.setattr(GeminiProvider, "is_enterprise_mode", staticmethod(lambda: False))
+    monkeypatch.setattr("tools.vision_tool._is_hipaa_mode_active", lambda: True)
+    monkeypatch.setattr(
+        "tools.vision_tool.KeyStore.get_api_key",
+        lambda self, prov, override_key=None: "fake-key-123" if prov in ("gemini", "openai", "anthropic") else None,
+    )
+    hipaa_candidates = _get_vision_providers()
+    assert hipaa_candidates == []
+
+
+@pytest.mark.asyncio
+async def test_react_engine_propagates_active_provider_to_analyze_image(sample_image_file):
+    from core.models import ToolCall
+    from core.react import ReActEngine
+    from core.tools import ToolRegistry
+    from tools.vision_tool import register_vision_tools, set_vision_provider_override
+
+    captured = {}
+
+    class ActiveEngineProvider:
+        provider_name = "valstorm"
+        default_model = "gemini-flash-latest"
+
+        async def generate(self, messages, model=None, **kwargs):
+            captured["model"] = model
+            captured["images"] = messages[0].images
+            return Message(role="assistant", content="Analyzed by active engine provider"), None
+
+    set_vision_provider_override(None)
+    registry = ToolRegistry()
+    register_vision_tools(registry)
+    engine = ReActEngine(provider=ActiveEngineProvider(), tools=registry)
+    result = await engine._execute_tool(
+        ToolCall(id="tc_vis_1", name="analyze_image", arguments={"path": str(sample_image_file), "prompt": "Check"})
+    )
+    assert not result.is_error
+    assert "Analyzed by active engine provider" in result.output
+    assert captured["model"] == "gemini-flash-latest"
+
+
+
 
 
 

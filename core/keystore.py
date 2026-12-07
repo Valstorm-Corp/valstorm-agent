@@ -72,6 +72,36 @@ class KeyStore:
             "DO_TOKEN",
         ],
         "openai": ["OPENAI_API_KEY"],
+        "azure": [
+            "AZURE_AI_FOUNDRY_API_KEY",
+            "AZURE_OPENAI_API_KEY",
+            "AZURE_AI_API_KEY",
+        ],
+        "azure-openai": [
+            "AZURE_AI_FOUNDRY_API_KEY",
+            "AZURE_OPENAI_API_KEY",
+            "AZURE_AI_API_KEY",
+        ],
+        "azure_openai": [
+            "AZURE_AI_FOUNDRY_API_KEY",
+            "AZURE_OPENAI_API_KEY",
+            "AZURE_AI_API_KEY",
+        ],
+        "azure-ai-foundry": [
+            "AZURE_AI_FOUNDRY_API_KEY",
+            "AZURE_OPENAI_API_KEY",
+            "AZURE_AI_API_KEY",
+        ],
+        "azure_ai_foundry": [
+            "AZURE_AI_FOUNDRY_API_KEY",
+            "AZURE_OPENAI_API_KEY",
+            "AZURE_AI_API_KEY",
+        ],
+        "foundry": [
+            "AZURE_AI_FOUNDRY_API_KEY",
+            "AZURE_OPENAI_API_KEY",
+            "AZURE_AI_API_KEY",
+        ],
         "anthropic": ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
         "claude": ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"],
         "deepseek": ["DEEPSEEK_API_KEY"],
