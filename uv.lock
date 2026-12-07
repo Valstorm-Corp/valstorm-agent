@@ -1329,7 +1329,7 @@ wheels = [
 
 [[package]]
 name = "valstorm-agent"
-version = "4.3.20"
+version = "4.3.21"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },

@@ -297,6 +297,20 @@ def test_extract_and_resolve_images_standalone_local_path(sample_image_file):
     assert mime == "image/png"
 
 
+def test_extract_and_resolve_images_inline_local_path_with_spaces(tmp_path):
+    """Verify inline local image paths (including spaces, quotes, backticks, and trailing punctuation) are extracted."""
+    img_path = tmp_path / "texting issue.png"
+    img_path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+
+    prompt = f"Look at the thread in {img_path}, and also check `{img_path}`."
+    msg = Message(role="user", content=prompt)
+    images = extract_and_resolve_images(msg)
+
+    assert len(images) == 1
+    _, mime = images[0]
+    assert mime == "image/png"
+
+
 def test_gemini_vision_rejects_application_octet_stream(sample_image_file, monkeypatch):
     """Verify Gemini provider defensively drops application/octet-stream parts."""
     msg = Message(

@@ -383,18 +383,34 @@ def extract_and_resolve_images(message: Message) -> List[Tuple[bytes, str]]:
         for m in re.finditer(r"\b(cloud://file_[a-zA-Z0-9_-]+)\b", text):
             sources.append(m.group(1).strip())
 
-        # Pattern 5: Standalone local filesystem paths (e.g. pasted or drag-dropped into terminal).
+        # Pattern 5: Local filesystem paths (standalone or inline, e.g. pasted in chat or terminal).
         # Only auto-inline still images (INLINE_IMAGE_EXT_MIME_MAP); local video/audio/PDF paths
         # pasted in prompts are file paths for local CLI/editing tools and must not be Base64-inlined.
+        ext_pattern = "|".join(re.escape(ext.lstrip(".")) for ext in INLINE_IMAGE_EXT_MIME_MAP)
+        inline_ext_re = re.compile(rf"\.(?:{ext_pattern})(?=$|[\s),.;:!?\}}\]'\x22`])", re.IGNORECASE)
         for line in text.splitlines():
-            cleaned_line = line.strip().strip("\"'")
+            cleaned_line = line.strip().strip("\"'`")
             if cleaned_line.startswith(("/", "~")):
                 try:
                     p = Path(os.path.expanduser(cleaned_line))
                     if p.suffix.lower() in INLINE_IMAGE_EXT_MIME_MAP and p.is_file():
                         sources.append(str(p))
+                        continue
                 except Exception:
                     pass
+
+            for ext_match in inline_ext_re.finditer(line):
+                end_idx = ext_match.end()
+                prefix = line[:end_idx]
+                for start_match in re.finditer(r"(?:^|(?<=[\s\"'`(\[=:,]))(~/|/)", prefix):
+                    candidate = prefix[start_match.start(1):]
+                    try:
+                        p = Path(os.path.expanduser(candidate))
+                        if p.suffix.lower() in INLINE_IMAGE_EXT_MIME_MAP and p.is_file():
+                            sources.append(str(p))
+                            break
+                    except Exception:
+                        pass
 
     for src in sources:
         if src in seen_sources:
