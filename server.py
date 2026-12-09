@@ -77,6 +77,10 @@ from tools.desktop_ui_tools import (
     register_desktop_ui_tools,
     resolve_desktop_bridge_credentials,
 )
+from tools.ephemeral_guide_tools import (
+    EPHEMERAL_GUIDE_SYSTEM_GUIDANCE,
+    register_ephemeral_guide_tools,
+)
 from tools import register_tier1_tools
 
 # Configure environment variables so Valstorm Agent identifies as Valstorm Agent Runtime
@@ -1091,6 +1095,9 @@ async def _execute_agent_run(
                 )
                 desktop_ui_active = True
 
+        # Always register Just-In-Time Ephemeral Walkthrough tools (works on both cloud & local runtimes)
+        register_ephemeral_guide_tools(tools)
+
         # Enforce declarative HIPAA tool gating when organization hipaa_mode=True
         try:
             from core.hipaa_policy import get_active_hipaa_context
@@ -1161,6 +1168,15 @@ async def _execute_agent_run(
         ):
             session.messages[0].content = (
                 f"{session.messages[0].content}\n\n{DESKTOP_UI_SYSTEM_GUIDANCE}"
+            )
+
+        if (
+            session.messages
+            and session.messages[0].role == "system"
+            and "## Just-In-Time Interactive Walkthroughs" not in (session.messages[0].content or "")
+        ):
+            session.messages[0].content = (
+                f"{session.messages[0].content}\n\n{EPHEMERAL_GUIDE_SYSTEM_GUIDANCE}"
             )
 
         # Hydrate any missing cloud messages (e.g. from /help, mobile or web) before executing turn
@@ -1823,37 +1839,18 @@ async def _execute_agent_run(
 
 
 def _resolve_active_run_id(target_id: str) -> Optional[str]:
-    """Resolves an in-flight run ID.
+    """Resolves an in-flight run ID strictly by exact run_id or exact active_chat_runs lookup.
 
-    In multi-tenant Cloud mode, strictly allows exact run_id or exact active_chat_runs
-    lookup only (disabling timestamp-prefix and single-active-run fallbacks so concurrent
-    tenants can never attach to or cancel another tenant's run).
+    Never falls back to timestamp-prefix or single-active-run matching so concurrent
+    chats (in either Host or Cloud mode) can never attach to or cancel another run.
     """
     if not target_id:
         return None
-    if target_id in active_run_event_queues:
+    if target_id in active_run_event_queues or target_id in active_run_tasks:
         return target_id
     mapped_run_id = active_chat_runs.get(target_id)
     if mapped_run_id and (mapped_run_id in active_run_event_queues or mapped_run_id in active_run_tasks):
         return mapped_run_id
-
-    if _is_cloud_server_mode():
-        return None
-
-    # Local/host-only fuzzy tolerance: prefix or timestamp match
-    parts = target_id.split("_")
-    ts_prefix = parts[1][:10] if len(parts) > 1 and len(parts[1]) >= 10 else None
-
-    for r_id in list(active_run_event_queues.keys()):
-        if r_id.startswith(target_id) or target_id.startswith(r_id):
-            return r_id
-        if ts_prefix and ts_prefix in r_id:
-            return r_id
-
-    # Host-mode single-session fallback
-    if len(active_run_event_queues) == 1:
-        return next(iter(active_run_event_queues.keys()))
-
     return None
 
 
@@ -2024,6 +2021,10 @@ async def create_run(
         for cid_key in (payload.chat_id, payload.session_id):
             if cid_key and active_chat_runs.get(cid_key) == run_id:
                 active_chat_runs.pop(cid_key, None)
+        if active_run_tasks.get(run_id) is t:
+            active_run_tasks.pop(run_id, None)
+        if run_id not in active_run_event_queues:
+            active_run_tenants.pop(run_id, None)
         if not getattr(queue, "_sentinel_pushed", False):
             setattr(queue, "_sentinel_pushed", True)
             if t.cancelled():
@@ -2074,8 +2075,10 @@ async def stream_run_events(
                 yield f"data: {data_str}\n\n"
         finally:
             active_run_event_queues.pop(resolved_id, None)
-            active_run_tasks.pop(resolved_id, None)
-            active_run_tenants.pop(resolved_id, None)
+            running_task = active_run_tasks.get(resolved_id)
+            if not running_task or running_task.done():
+                active_run_tasks.pop(resolved_id, None)
+                active_run_tenants.pop(resolved_id, None)
 
     return StreamingResponse(
         sse_generator(),

@@ -1,0 +1,734 @@
+{
+  "version": "1.0.0",
+  "description": "Verified Valstorm Desktop Web UI selector atlas for Just-In-Time Ephemeral AI Guides. Every targetElementId listed here is verified in the live Desktop codebase.",
+  "supported_start_urls": [
+    {
+      "pattern": "/view/<object_api_name>",
+      "examples": [
+        "/view/report",
+        "/view/dashboard",
+        "/view/task",
+        "/view/contact",
+        "/view/company",
+        "/view/lead",
+        "/view/opportunity",
+        "/view/ticket",
+        "/view/project",
+        "/view/booking_link",
+        "/view/email_template",
+        "/view/sms_template",
+        "/view/invoice"
+      ],
+      "behavior": "Automatically opens that object's live List View (or Dashboard Builder for /view/dashboard) in a fresh active tab when the user clicks Start Tour."
+    },
+    {
+      "pattern": "/view/ai_chat/new",
+      "behavior": "Opens a fresh AI Chat composer tab."
+    },
+    {
+      "pattern": "app://command-center/<tab>",
+      "examples": [
+        "app://command-center/integrations",
+        "app://command-center/marketplace",
+        "app://command-center/profile",
+        "app://command-center/api-access",
+        "app://command-center/users",
+        "app://command-center/organization",
+        "app://command-center/billing",
+        "app://command-center/settings"
+      ],
+      "behavior": "Automatically opens the Command Center directly to the specified tab in a fresh active tab when the user clicks Start Custom Tour."
+    }
+  ],
+  "selectors": [
+    {
+      "id": "main-workspace-content",
+      "surface": "shell",
+      "label": "Main Workspace Canvas",
+      "description": "Primary content area in the center of Valstorm. Great for intro/overview manual steps.",
+      "advance": "manual"
+    },
+    {
+      "id": "left-navigation-panel",
+      "surface": "navigation",
+      "label": "Left Navigation Sidebar",
+      "description": "Left sidebar housing Workspaces, AI Chats, Cloud Storage Vaults, and Database Records.",
+      "advance": "manual"
+    },
+    {
+      "id": "left-nav-workspace-switcher-btn",
+      "surface": "navigation",
+      "label": "Workspace Switcher Button",
+      "description": "Top-left workspace dropdown button (e.g. Admin, CRM, Sales, Support). Click to reveal workspace options.",
+      "advance": "click"
+    },
+    {
+      "id": "workspace-option-crm",
+      "surface": "navigation",
+      "label": "CRM Workspace Option",
+      "description": "Selects the CRM Workspace (pins Contact, Company, Lead, Opportunity, Task, Booking Link, etc.). Supports targetTextFilter='CRM'.",
+      "requires": "left-nav-workspace-switcher-btn",
+      "advance": "click"
+    },
+    {
+      "id": "workspace-option-admin",
+      "surface": "navigation",
+      "label": "Admin Workspace Option",
+      "description": "Selects the Admin Workspace. Supports targetTextFilter='Admin'.",
+      "requires": "left-nav-workspace-switcher-btn",
+      "advance": "click"
+    },
+    {
+      "id": "left-nav-new-chat-btn",
+      "surface": "ai_chat",
+      "label": "New AI Chat Button",
+      "description": "Starts a brand-new AI Chat session in the main workspace.",
+      "advance": "click"
+    },
+    {
+      "id": "ai-chat-content-area",
+      "surface": "ai_chat",
+      "label": "AI Chats Sidebar Section",
+      "description": "Recent and pinned AI conversation threads in the left sidebar.",
+      "advance": "manual"
+    },
+    {
+      "id": "top-navigation-command-palette-btn",
+      "surface": "navigation",
+      "label": "Command Palette / Omni Search (Cmd+K)",
+      "description": "Opens global Omni Search to jump to any file, record, vault, or action.",
+      "advance": "click"
+    },
+    {
+      "id": "top-nav-right-panel-toggle-btn",
+      "surface": "right_panel",
+      "label": "Toggle Right Utility Panel",
+      "description": "Opens or closes the Right Utility Panel (ValPhone, List View Settings, Guides, Context tools).",
+      "advance": "click"
+    },
+    {
+      "id": "top-navigation-theme-toggle-btn",
+      "surface": "navigation",
+      "label": "Light / Dark Theme Toggle",
+      "description": "Switches workspace appearance between Light Mode and Dark Mode.",
+      "advance": "click"
+    },
+    {
+      "id": "right-utility-panel",
+      "surface": "right_panel",
+      "label": "Right Utility Panel",
+      "description": "Right-hand drawer showing active utility (Phone, List View Settings, Guides).",
+      "requires": "top-nav-right-panel-toggle-btn",
+      "advance": "manual"
+    },
+    {
+      "id": "right-utility-panel-utility-header",
+      "surface": "right_panel",
+      "label": "Right Panel Utility Tabs",
+      "description": "Icon strip switching between Phone, Guides, Settings, and other right utilities.",
+      "requires": "top-nav-right-panel-toggle-btn",
+      "advance": "manual"
+    },
+    {
+      "id": "right-utility-panel-utility-btn-phone",
+      "surface": "valphone",
+      "label": "ValPhone Utility Tab",
+      "description": "Opens the ValPhone softphone inside the Right Utility Panel.",
+      "requires": "top-nav-right-panel-toggle-btn",
+      "advance": "click"
+    },
+    {
+      "id": "right-utility-panel-utility-btn-guides",
+      "surface": "guides",
+      "label": "Guides Utility Tab",
+      "description": "Opens the interactive Guides checklist inside the Right Utility Panel.",
+      "requires": "top-nav-right-panel-toggle-btn",
+      "advance": "click"
+    },
+    {
+      "id": "right-utility-panel-phone-device-toggle-btn",
+      "surface": "valphone",
+      "label": "Activate ValPhone Device Toggle",
+      "description": "Activates the softphone to make and receive calls.",
+      "requires": "right-utility-panel-utility-btn-phone",
+      "advance": "click"
+    },
+    {
+      "id": "right-utility-panel-phone-bottom-nav",
+      "surface": "valphone",
+      "label": "ValPhone Bottom Navigation",
+      "description": "Bottom tab bar switching between Calls, Texts, Contacts, and Keypad.",
+      "requires": "right-utility-panel-utility-btn-phone",
+      "advance": "manual"
+    },
+    {
+      "id": "right-utility-panel-phone-tab-btn-texts",
+      "surface": "valphone",
+      "label": "ValPhone Texts Tab",
+      "description": "Opens SMS and Group MMS threads.",
+      "requires": "right-utility-panel-utility-btn-phone",
+      "advance": "click"
+    },
+    {
+      "id": "right-utility-panel-phone-tab-btn-contacts",
+      "surface": "valphone",
+      "label": "ValPhone Contacts Tab",
+      "description": "Searches CRM contacts to call or text.",
+      "requires": "right-utility-panel-utility-btn-phone",
+      "advance": "click"
+    },
+    {
+      "id": "right-utility-panel-phone-tab-btn-keypad",
+      "surface": "valphone",
+      "label": "ValPhone Keypad Tab",
+      "description": "Opens the numeric dialpad.",
+      "requires": "right-utility-panel-utility-btn-phone",
+      "advance": "click"
+    },
+    {
+      "id": "left-nav-records-section-header",
+      "surface": "records",
+      "label": "Records Sidebar Section",
+      "description": "Pinned CRM and database object lists in the left sidebar.",
+      "advance": "manual"
+    },
+    {
+      "id": "left-nav-records-add-list-header-btn",
+      "surface": "records",
+      "label": "+ Add Object List Button",
+      "description": "Opens the popover to pin any database object (Report, Dashboard, Task, Contact, Invoice, etc.) to the Records sidebar.",
+      "advance": "click"
+    },
+    {
+      "id": "left-nav-records-add-schema-0",
+      "surface": "records",
+      "label": "Object Picker Item (Supports targetTextFilter)",
+      "description": "Row in the + Add Object List popover. Always pass targetTextFilter (e.g. 'Report', 'Dashboard', 'Contact', 'Ai Chat Message') when targeting a specific object.",
+      "requires": "left-nav-records-add-list-header-btn",
+      "advance": "click"
+    },
+    {
+      "id": "row-record-tree-category-1",
+      "surface": "records",
+      "label": "Pinned Object Row in Records Sidebar (Supports targetTextFilter)",
+      "description": "Any pinned object in the Records sidebar. Always pass targetTextFilter matching the object label (e.g. 'Task', 'Contact', 'Report', 'Opportunity'). Prefer start_url='/view/<object>' when the object might not be pinned yet.",
+      "advance": "click"
+    },
+    {
+      "id": "workspace-pane-1-list-header-new-record-btn",
+      "surface": "records",
+      "label": "+ New Record Button",
+      "description": "Top-right '+ New' button on any object List View header (Tasks, Contacts, Reports, Dashboards, Tickets, Projects, etc.).",
+      "requires": "open object list via start_url='/view/<object>' or clicking row-record-tree-category-1",
+      "advance": "click"
+    },
+    {
+      "id": "workspace-pane-1-new-record-save-btn",
+      "surface": "records",
+      "label": "Save New Record Button",
+      "description": "Saves a newly created record inside the New Record form.",
+      "requires": "workspace-pane-1-list-header-new-record-btn",
+      "advance": "click"
+    },
+    {
+      "id": "workspace-pane-1-builder-record-header-action-btn-delete",
+      "surface": "records",
+      "label": "Delete Record Button",
+      "description": "Deletes the currently open record from its Record Detail View header.",
+      "advance": "click"
+    },
+    {
+      "id": "delete-record-confirm-btn",
+      "surface": "records",
+      "label": "Confirm Delete Record Button",
+      "description": "Confirms record deletion inside the delete modal.",
+      "requires": "workspace-pane-1-builder-record-header-action-btn-delete",
+      "advance": "click"
+    },
+    {
+      "id": "workspace-pane-1-view-mode-switcher",
+      "surface": "list_views",
+      "label": "List / Table / Kanban / Calendar View Switcher",
+      "description": "Switches the active record list between List, Table, Kanban board, and Calendar views.",
+      "requires": "open object list",
+      "advance": "manual"
+    },
+    {
+      "id": "workspace-pane-1-list-filter-trigger-btn",
+      "surface": "list_filters",
+      "label": "Filters Dropdown Button",
+      "description": "Opens the List Filters popover on an open object List View.",
+      "requires": "open object list",
+      "advance": "click"
+    },
+    {
+      "id": "workspace-pane-1-list-filter-popover",
+      "surface": "list_filters",
+      "label": "Filters Popover",
+      "description": "Shows all saved List Filters for the current object plus the '+ Create New List Filter' button.",
+      "requires": "workspace-pane-1-list-filter-trigger-btn",
+      "advance": "manual"
+    },
+    {
+      "id": "workspace-pane-1-list-filter-add-button",
+      "surface": "list_filters",
+      "label": "+ Create New List Filter Button",
+      "description": "Opens the List View Settings builder in the Right Utility Panel to create a custom saved view.",
+      "requires": "workspace-pane-1-list-filter-trigger-btn",
+      "advance": "click"
+    },
+    {
+      "id": "right-utility-panel-list-view-settings-utility-container",
+      "surface": "list_filters",
+      "label": "List View Settings Panel",
+      "description": "Right-side builder for configuring filter name, display layout (Table/Kanban/Calendar), columns, sorting, and WHERE conditions.",
+      "requires": "workspace-pane-1-list-filter-add-button",
+      "advance": "manual"
+    },
+    {
+      "id": "right-utility-panel-list-filter-settings-name-input",
+      "surface": "list_filters",
+      "label": "List Filter Name Input",
+      "description": "Text input for naming a custom saved List Filter.",
+      "requires": "workspace-pane-1-list-filter-add-button",
+      "advance": "manual"
+    },
+    {
+      "id": "right-utility-panel-list-filter-edit-view-type-dropdown",
+      "surface": "list_filters",
+      "label": "List Filter Display Layout Dropdown",
+      "description": "Selects List, Table, Kanban, or Calendar layout for the saved filter.",
+      "requires": "workspace-pane-1-list-filter-add-button",
+      "advance": "manual"
+    },
+    {
+      "id": "right-utility-panel-list-filter-settings-save-btn",
+      "surface": "list_filters",
+      "label": "Save List Filter Button",
+      "description": "Saves and applies the custom List Filter.",
+      "requires": "workspace-pane-1-list-filter-add-button",
+      "advance": "click"
+    },
+    {
+      "id": "dashboard-v2-edit-btn",
+      "surface": "dashboards",
+      "label": "Edit Dashboard Button",
+      "description": "Enters Edit Mode on a Dashboard (open via start_url='/view/dashboard') to rename, add global filters, and attach widgets.",
+      "requires": "start_url='/view/dashboard'",
+      "advance": "click"
+    },
+    {
+      "id": "dashboard-v2-name-input",
+      "surface": "dashboards",
+      "label": "Dashboard Title Input",
+      "description": "Edits the Dashboard name while in Edit Mode.",
+      "requires": "dashboard-v2-edit-btn",
+      "advance": "manual"
+    },
+    {
+      "id": "dashboard-v2-add-filter-btn",
+      "surface": "dashboards",
+      "label": "+ Add Global Filter Button",
+      "description": "Adds a dashboard-wide date range or field cross-filter that filters every report widget simultaneously.",
+      "requires": "dashboard-v2-edit-btn",
+      "advance": "manual"
+    },
+    {
+      "id": "dashboard-v2-add-widget-btn",
+      "surface": "dashboards",
+      "label": "+ Add Widget Button",
+      "description": "Opens the Add Widget modal to attach live Saved Reports or a Markdown Note Card.",
+      "requires": "dashboard-v2-edit-btn",
+      "advance": "click"
+    },
+    {
+      "id": "dashboard-add-widget-modal",
+      "surface": "dashboards",
+      "label": "Add Widget Modal",
+      "description": "Modal listing Saved Reports and Markdown Note Cards that can be attached to the dashboard.",
+      "requires": "dashboard-v2-add-widget-btn",
+      "advance": "manual"
+    },
+    {
+      "id": "dashboard-add-markdown-note-btn",
+      "surface": "dashboards",
+      "label": "+ Add Markdown Note Card Button",
+      "description": "Attaches a rich Markdown narrative/KPI note card to the dashboard grid.",
+      "requires": "dashboard-v2-add-widget-btn",
+      "advance": "click"
+    },
+    {
+      "id": "dashboard-v2-save-btn",
+      "surface": "dashboards",
+      "label": "Save Dashboard Button",
+      "description": "Saves dashboard layout and returns to live viewing mode.",
+      "requires": "dashboard-v2-edit-btn",
+      "advance": "click"
+    },
+    {
+      "id": "dashboard-v2-refresh-btn",
+      "surface": "dashboards",
+      "label": "Refresh All Widgets Button",
+      "description": "Re-queries live database metrics across every widget on the dashboard.",
+      "requires": "start_url='/view/dashboard'",
+      "advance": "manual"
+    },
+    {
+      "id": "left-nav-cloud-section-header",
+      "surface": "vfs_files",
+      "label": "Cloud Storage Section",
+      "description": "Virtual File Service (VFS) Knowledge Vaults and documents in the left sidebar.",
+      "advance": "manual"
+    },
+    {
+      "id": "left-nav-cloud-add-vault-btn",
+      "surface": "vfs_files",
+      "label": "+ Create Cloud Vault Button",
+      "description": "Opens the Create Cloud Vault modal to create a new folder.",
+      "advance": "click"
+    },
+    {
+      "id": "modal-create-vault-name-input",
+      "surface": "vfs_files",
+      "label": "New Vault Name Input",
+      "description": "Text input inside the Create Cloud Vault modal. Press Enter to create.",
+      "requires": "left-nav-cloud-add-vault-btn",
+      "advance": "keydown"
+    },
+    {
+      "id": "cloud-vault-root-0",
+      "surface": "vfs_files",
+      "label": "Top Cloud Vault Row",
+      "description": "First Cloud Vault in the left sidebar. Right-click to open the VFS Context Menu (Share, Copy Link, New Folder, Delete).",
+      "advance": "right_click"
+    },
+    {
+      "id": "cloud-vault-root-0-add-file-btn",
+      "surface": "vfs_files",
+      "label": "New File Button on Top Vault",
+      "description": "Creates a new Markdown document inside the top Cloud Vault.",
+      "advance": "click"
+    },
+    {
+      "id": "file-tree-inline-creation-input",
+      "surface": "vfs_files",
+      "label": "Inline New File Name Input",
+      "description": "Inline filename input inside the file tree. Press Enter to create and open the file.",
+      "requires": "cloud-vault-root-0-add-file-btn",
+      "advance": "keydown"
+    },
+    {
+      "id": "file-tree-context-menu",
+      "surface": "vfs_files",
+      "label": "VFS Context Menu",
+      "description": "Right-click context menu for vaults and files (Share, Copy Link, New Subfolder, Rename, Delete).",
+      "requires": "right-click on cloud-vault-root-0",
+      "advance": "manual"
+    },
+    {
+      "id": "file-tree-context-menu-share-btn",
+      "surface": "vfs_files",
+      "label": "Share Vault / File Context Action",
+      "description": "Opens the Share & Public Publishing modal for a vault or document.",
+      "requires": "right-click on cloud-vault-root-0",
+      "advance": "click"
+    },
+    {
+      "id": "modal-share-public-toggle",
+      "surface": "vfs_files",
+      "label": "Public Link Toggle (Share Modal)",
+      "description": "Enables or disables public web access for a document or vault.",
+      "requires": "file-tree-context-menu-share-btn",
+      "advance": "manual"
+    },
+    {
+      "id": "modal-share-cancel-btn",
+      "surface": "vfs_files",
+      "label": "Cancel Share Modal Button",
+      "description": "Closes the Share modal without changing sharing permissions.",
+      "requires": "file-tree-context-menu-share-btn",
+      "advance": "click"
+    },
+    {
+      "id": "editor-header-btn-toggle-preview",
+      "surface": "editor",
+      "label": "Toggle Preview / Edit Mode Button",
+      "description": "Switches a Markdown document between clean Preview mode and rich live Editor mode (Cmd+E).",
+      "requires": "open markdown file",
+      "advance": "click"
+    },
+    {
+      "id": "editor-header-btn-version-history",
+      "surface": "editor",
+      "label": "Document Version History Button",
+      "description": "Opens the Version History drawer to inspect snapshots or restore an earlier version.",
+      "requires": "open markdown file",
+      "advance": "click"
+    },
+    {
+      "id": "ai-chat-composer-textarea",
+      "surface": "ai_chat",
+      "label": "AI Chat Composer Input",
+      "description": "Main message input for chatting with the Chief of Staff or specialized AI agents.",
+      "advance": "manual"
+    },
+    {
+      "id": "ai-chat-btn-command-picker",
+      "surface": "ai_chat",
+      "label": "/ Commands Button",
+      "description": "Opens quick slash commands (/memorize, /help, /new, /learn).",
+      "advance": "click"
+    },
+    {
+      "id": "ai-chat-btn-link-record",
+      "surface": "ai_chat",
+      "label": "@ Link Record / File Button",
+      "description": "Searches and tags any Cloud File or database record directly into your AI prompt.",
+      "advance": "manual"
+    },
+    {
+      "id": "ai-chat-btn-attach-file",
+      "surface": "ai_chat",
+      "label": "Attach File Button",
+      "description": "Uploads an image, screenshot, PDF, or local document into AI Chat.",
+      "advance": "manual"
+    },
+    {
+      "id": "ai-chat-btn-agent-picker",
+      "surface": "ai_chat",
+      "label": "Specialist AI Agent Picker",
+      "description": "Switches between Chief of Staff and specialized agents (Data Analyst, Marketer, Finance, Researcher, Software Engineer, etc.).",
+      "advance": "manual"
+    },
+    {
+      "id": "ai-chat-btn-mic",
+      "surface": "ai_chat",
+      "label": "Voice Dictation Microphone Button",
+      "description": "Starts hands-free voice dictation into the AI Chat composer (Cmd+M).",
+      "advance": "manual"
+    },
+    {
+      "id": "report-workbench-v2",
+      "surface": "dashboards",
+      "label": "Report Builder Workbench",
+      "description": "Interactive Report Builder canvas (opened after clicking + New on Reports list) for picking object, dimensions, metrics, filters, and chart type.",
+      "requires": "workspace-pane-1-list-header-new-record-btn on /view/report",
+      "advance": "manual"
+    },
+    {
+      "id": "left-nav-records-add-list-popover",
+      "surface": "records",
+      "label": "Add Object List Popover",
+      "description": "Searchable popover showing unpinned database objects you can pin to the Records sidebar.",
+      "requires": "left-nav-records-add-list-header-btn",
+      "advance": "manual"
+    },
+    {
+      "id": "command-palette-options",
+      "surface": "navigation",
+      "label": "Command Palette Results List",
+      "description": "Search results list inside the Command Palette / Omni Search modal.",
+      "requires": "top-navigation-command-palette-btn",
+      "advance": "manual"
+    },
+    {
+      "id": "left-nav-command-center-btn",
+      "surface": "command_center",
+      "label": "Command Center Sidebar Button",
+      "description": "Opens Command Center (Profile, Integrations, Marketplace, Users, Organization, Billing, API Access).",
+      "advance": "click"
+    },
+    {
+      "id": "command-center-page",
+      "surface": "command_center",
+      "label": "Command Center Container",
+      "description": "Root container of the Valstorm Command Center.",
+      "requires": "start_url='app://command-center/<tab>' or clicking left-nav-command-center-btn",
+      "advance": "manual"
+    },
+    {
+      "id": "command-center-tab-profile",
+      "surface": "command_center",
+      "label": "Profile Tab",
+      "description": "Personal identity, email signatures, working hours, VoIP audio/voicemail, and account security.",
+      "requires": "command-center-page",
+      "advance": "click"
+    },
+    {
+      "id": "command-center-tab-api-access",
+      "surface": "command_center",
+      "label": "API Access (Personal Access Tokens) Tab",
+      "description": "Create and manage scoped Personal Access Tokens (PATs) for API and CLI authentication.",
+      "requires": "command-center-page",
+      "advance": "click"
+    },
+    {
+      "id": "command-center-tab-integrations",
+      "surface": "integrations",
+      "label": "Integrations Tab",
+      "description": "Connect Organization-Scoped and User-Scoped third-party integrations (Google Workspace, Microsoft 365, QuickBooks, Stripe, Slack, GitHub, Salesforce, HubSpot, Telnyx, Cloudflare, DigitalOcean, Azure, LinkedIn).",
+      "requires": "command-center-page",
+      "advance": "click"
+    },
+    {
+      "id": "command-center-tab-organization",
+      "surface": "command_center",
+      "label": "Organization Tab (Admin)",
+      "description": "Organization profile, branding, and inbound routing configuration.",
+      "requires": "command-center-page",
+      "advance": "click"
+    },
+    {
+      "id": "command-center-tab-users",
+      "surface": "command_center",
+      "label": "Users Tab (Admin)",
+      "description": "Invite team members, assign roles, and manage Permission Sets.",
+      "requires": "command-center-page",
+      "advance": "click"
+    },
+    {
+      "id": "command-center-tab-marketplace",
+      "surface": "command_center",
+      "label": "Marketplace Tab (Admin)",
+      "description": "Browse, install, and upgrade Valstorm apps and vertical packs.",
+      "requires": "command-center-page",
+      "advance": "click"
+    },
+    {
+      "id": "command-center-tab-billing",
+      "surface": "command_center",
+      "label": "Billing & Usage Tab (Admin)",
+      "description": "View credit balances, subscription plan, and AI/API/Storage/Telephony usage audit logs.",
+      "requires": "command-center-page",
+      "advance": "click"
+    },
+    {
+      "id": "command-center-integrations-tab",
+      "surface": "integrations",
+      "label": "Integrations Overview Container",
+      "description": "Main Integrations workspace showing Organization-Scoped plugins (top) and Personal User-Scoped plugins (bottom). Open directly via start_url='app://command-center/integrations'.",
+      "requires": "start_url='app://command-center/integrations'",
+      "advance": "manual"
+    },
+    {
+      "id": "integrations-search-input",
+      "surface": "integrations",
+      "label": "Search Integrations Input",
+      "description": "Search integrations by name or /connect alias (e.g. 'quickbooks', 'gmail', 'slack', 'stripe', 'hubspot', 'github', 'salesforce', 'telnyx').",
+      "requires": "start_url='app://command-center/integrations'",
+      "advance": "manual"
+    },
+    {
+      "id": "integrations-scope-filters",
+      "surface": "integrations",
+      "label": "Scope Filter Pills (All / Org / Personal)",
+      "description": "Filter integrations between Organization-Scoped (shared across team) and User-Scoped (personal account).",
+      "requires": "start_url='app://command-center/integrations'",
+      "advance": "manual"
+    },
+    {
+      "id": "integrations-filter-scope-org",
+      "surface": "integrations",
+      "label": "Organization Scope Filter Pill",
+      "description": "Shows only Organization-Scoped integrations (QuickBooks, Stripe, HubSpot, Salesforce, Slack, GitHub Org, Azure, Cloudflare, DigitalOcean, Telnyx, LinkedIn).",
+      "requires": "start_url='app://command-center/integrations'",
+      "advance": "click"
+    },
+    {
+      "id": "integrations-filter-scope-user",
+      "surface": "integrations",
+      "label": "Personal / User Scope Filter Pill",
+      "description": "Shows only User-Scoped personal integrations (Google Workspace / Gmail & Calendar, Microsoft 365 / Outlook & Teams, Personal GitHub, Slack).",
+      "requires": "start_url='app://command-center/integrations'",
+      "advance": "click"
+    },
+    {
+      "id": "integrations-status-filters",
+      "surface": "integrations",
+      "label": "Connection Status Filters",
+      "description": "Filter integrations by All, Connected, or Not Connected status.",
+      "requires": "start_url='app://command-center/integrations'",
+      "advance": "manual"
+    },
+    {
+      "id": "integrations-org-section",
+      "surface": "integrations",
+      "label": "Organization-Scoped Integrations Section",
+      "description": "Admin-managed org-wide connections (github, stripe, salesforce, azure, cloudflare, hubspot, digitalocean, telnyx, linkedin). Click 'integrations-org-card-open-detail-<plugin_id>' to open the Org Detail view (do NOT click the outer card wrapper).",
+      "requires": "start_url='app://command-center/integrations'",
+      "advance": "manual"
+    },
+    {
+      "id": "integrations-user-section",
+      "surface": "integrations",
+      "label": "Personal User-Scoped Integrations Section",
+      "description": "Personal / User-Scoped OAuth connections (google_workspace, microsoft_365, quickbooks, slack, github, linkedin). Click 'integrations-plugin-details-btn-<plugin_id>' to open the User Detail view (with available actions & setup guide), or spotlight 'integrations-plugin-oauth-btn-<plugin_id>' as manual!",
+      "requires": "start_url='app://command-center/integrations'",
+      "advance": "manual"
+    },
+    {
+      "id": "integrations-org-detail-view",
+      "surface": "integrations",
+      "label": "Org Integration Detail View",
+      "description": "Opened when clicking any Organization-Scoped integration card. Houses OAuth Connect, Add Token/Credentials form, Team Sharing, Verify Connection, and Setup Guide.",
+      "requires": "click on integrations-org-card-open-detail-<plugin_id>",
+      "advance": "manual"
+    },
+    {
+      "id": "org-connect-oauth-btn",
+      "surface": "integrations",
+      "label": "Connect via OAuth Button (Org Detail)",
+      "description": "Launches the vendor OAuth consent popup inside an Org integration detail view (QuickBooks, HubSpot, Salesforce, GitHub, LinkedIn, Azure). Always use advanceCondition={'type':'manual'} so the user initiates external OAuth themselves.",
+      "requires": "click on integrations-org-plugin-card-<plugin_id>",
+      "advance": "manual"
+    },
+    {
+      "id": "org-add-token-btn",
+      "surface": "integrations",
+      "label": "+ Add Token / Credentials Button (Org Detail)",
+      "description": "Opens the BYOK API Key / Service Token form inside Multi-Token Org integrations (HubSpot, GitHub, Cloudflare, DigitalOcean, Salesforce, Azure).",
+      "requires": "click on integrations-org-plugin-card-<plugin_id>",
+      "advance": "click"
+    },
+    {
+      "id": "org-token-share-picker",
+      "surface": "integrations",
+      "label": "Share Integration Access With Team Picker",
+      "description": "Select which users or groups in your organization are allowed to use this Org integration.",
+      "requires": "org-add-token-btn",
+      "advance": "manual"
+    },
+    {
+      "id": "integrations-org-detail-verify-btn",
+      "surface": "integrations",
+      "label": "Verify Org Connection Button",
+      "description": "Tests saved organization credentials live against the upstream vendor API.",
+      "requires": "click on integrations-org-plugin-card-<plugin_id>",
+      "advance": "manual"
+    },
+    {
+      "id": "integrations-org-detail-find-info-card",
+      "surface": "integrations",
+      "label": "Where to Find Credentials / Setup Guide Card",
+      "description": "Built-in vendor instructions explaining where to copy API keys, Tenant IDs, or OAuth settings.",
+      "requires": "click on integrations-org-plugin-card-<plugin_id>",
+      "advance": "manual"
+    },
+    {
+      "id": "integrations-user-detail-view",
+      "surface": "integrations",
+      "label": "Personal Integration Detail View",
+      "description": "Opened when clicking a User-Scoped integration card (e.g. integrations-plugin-card-google_workspace or integrations-plugin-card-microsoft_365). Shows status, available AI tools, and built-in setup steps.",
+      "requires": "click on integrations-plugin-details-btn-<plugin_id>",
+      "advance": "manual"
+    },
+    {
+      "id": "integrations-user-available-actions-card",
+      "surface": "integrations",
+      "label": "Available AI Actions & Permissions Card",
+      "description": "Lists all Read and Edit capabilities unlocked once this personal integration is connected.",
+      "requires": "click on integrations-plugin-details-btn-<plugin_id>",
+      "advance": "manual"
+    }
+  ]
+}
