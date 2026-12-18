@@ -579,6 +579,14 @@ class ToolRegistry:
         c_id = call_id or str(uuid.uuid4())
         args = args or {}
         timeout = timeout_sec or self.default_timeout_sec
+        # Honor tool-level timeout requests (e.g. delegate_task / subagent_manage / execute_code)
+        # so ToolRegistry does not prematurely kill long-running orchestration calls at 120s.
+        if timeout_sec is None:
+            if tool_name in ("delegate_task", "subagent_manage"):
+                timeout = max(timeout, 195.0)
+            req_timeout = args.get("timeout_sec") or args.get("timeout")
+            if isinstance(req_timeout, (int, float)) and req_timeout > 0:
+                timeout = max(timeout, min(float(req_timeout) + 15.0, 360.0))
         start_t = time.perf_counter()
 
         tool_func = self._tools.get(tool_name)

@@ -18,12 +18,16 @@ from core.tools import ToolRegistry, tool
 logger = logging.getLogger("vsagent.web_tools")
 
 def _resolve_default_scraper_service_url() -> str:
-    env_override = os.environ.get("WEB_SCRAPER_SERVICE_URL") or os.environ.get("VALSTORM_WEB_SCRAPER_URL")
+    env_override = (
+        os.environ.get("WEB_SCRAPER_SERVICE_URL")
+        or os.environ.get("WEB_SCRAPER_URL")
+        or os.environ.get("VALSTORM_WEB_SCRAPER_URL")
+    )
     if env_override:
         clean = env_override.rstrip("/")
         return clean if clean.endswith("/v1") else f"{clean}/v1"
     if os.environ.get("KUBERNETES_SERVICE_HOST"):
-        return "http://valstorm-web-scraper.app-open.svc.cluster.local:8661/v1"
+        return "http://valstorm-web-scraper-service.app-open.svc.cluster.local:8661/v1"
     return "http://127.0.0.1:8661/v1"
 
 
@@ -174,7 +178,13 @@ def create_web_tools(client: Optional[WebScraperClient] = None) -> List[Any]:
                 and active_sb.has_web_pool
                 and not os.environ.get("WEB_SCRAPER_SERVICE_URL")
             ):
-                res = await active_sb.scrape_url(url=url, include_html=include_html)
+                try:
+                    res = await active_sb.scrape_url(url=url, include_html=include_html)
+                except Exception:
+                    if os.environ.get("WEB_SCRAPER_URL"):
+                        res = await web_client.scrape(url=url, force_refresh=force_refresh, include_html=include_html)
+                    else:
+                        raise
             else:
                 res = await web_client.scrape(url=url, force_refresh=force_refresh, include_html=include_html)
             title = SecurityGuard.sanitize_html(str(res.get("title") or "Untitled"))
@@ -190,6 +200,8 @@ def create_web_tools(client: Optional[WebScraperClient] = None) -> List[Any]:
             )
         except HipaaToolBlockedError as hbe:
             return str(hbe)
+        except (httpx.HTTPError, OSError) as e:
+            raise RuntimeError(f"Error scraping {url} via {web_client.base_url}: {e}") from e
         except Exception as e:
             return f"Error scraping {url}: {e}"
 
@@ -239,6 +251,12 @@ def create_web_tools(client: Optional[WebScraperClient] = None) -> List[Any]:
             )
         except HipaaToolBlockedError as hbe:
             return str(hbe)
+        except (httpx.HTTPError, OSError) as e:
+            logger.warning("web_search transport error via %s: %s", web_client.base_url, e)
+            raise RuntimeError(
+                f"Error executing web search for '{query}' via {web_client.base_url}: {e} "
+                f"(Web search service is unreachable; do not retry web_search — proceed directly with your next step/tool call.)"
+            ) from e
         except Exception as e:
             return (
                 f"Error executing web search for '{query}': {e} "

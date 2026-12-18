@@ -776,11 +776,24 @@ class GeminiProvider(BaseProvider):
                         new_parts.append(p)
                 sanitized.append(types.Content(role="user", parts=new_parts))
 
-        # Step 4: Re-merge after conversions and ensure starting with user
+        # Step 4: Re-merge after conversions, strip whitespace-only empty parts, and ensure starting/ending with user
+        def _is_substantive_part(p: Any) -> bool:
+            txt = getattr(p, "text", None)
+            if txt is not None:
+                return bool(str(txt).strip())
+            return any(
+                getattr(p, attr, None) is not None
+                for attr in ("function_call", "function_response", "inline_data", "file_data", "executable_code", "code_execution_result")
+            )
+
         final_contents: List[types.Content] = []
         for c in sanitized:
-            if final_contents and final_contents[-1].role == c.role:
-                for p in c.parts:
+            clean_parts = [p for p in (c.parts or []) if _is_substantive_part(p)]
+            if not clean_parts:
+                clean_parts = [types.Part(text="...")]
+            c_clean = types.Content(role=c.role, parts=clean_parts)
+            if final_contents and final_contents[-1].role == c_clean.role:
+                for p in c_clean.parts:
                     p_text = getattr(p, "text", None)
                     if p_text:
                         existing_texts = [getattr(ep, "text", None) for ep in final_contents[-1].parts if getattr(ep, "text", None)]
@@ -788,7 +801,7 @@ class GeminiProvider(BaseProvider):
                             continue
                     final_contents[-1].parts.append(p)
             else:
-                final_contents.append(c)
+                final_contents.append(c_clean)
 
         if final_contents and final_contents[0].role != "user":
             final_contents.insert(0, types.Content(role="user", parts=[types.Part(text="[Session resumed]")]))
@@ -957,6 +970,14 @@ class GeminiProvider(BaseProvider):
                         import logging
                         logging.getLogger(__name__).warning("Model rejected thinking_config; retrying without it: %s", exc)
                         self._thinking_disabled = True
+                        continue
+                    if status == 400 and "ending with a model turn" in str(exc).lower() and attempts == 1:
+                        import logging
+                        from google.genai import types
+                        logging.getLogger(__name__).warning(
+                            "Gemini 400 trailing-model-turn detected; appending Continue user turn and retrying once."
+                        )
+                        contents.append(types.Content(role="user", parts=[types.Part(text="Continue.")]))
                         continue
                     if self.backend == "valstorm" and status == 401 and await self._refresh_valstorm_token():
                         continue
@@ -1196,6 +1217,10 @@ class GeminiProvider(BaseProvider):
                         raise
                     if not self._thinking_disabled and self._is_thinking_error(exc):
                         self._thinking_disabled = True
+                        continue
+                    if status == 400 and "ending with a model turn" in str(exc).lower() and attempts == 1:
+                        from google.genai import types
+                        contents.append(types.Content(role="user", parts=[types.Part(text="Continue.")]))
                         continue
                     if self.backend == "valstorm" and status == 401 and await self._refresh_valstorm_token():
                         continue

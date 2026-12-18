@@ -4,6 +4,8 @@ import json
 from typing import Any, Dict, List, Literal, Optional, Union
 
 from core.tools import ToolRegistry, tool
+from tools.email_template_tools import create_email_template_tools
+from tools.sms_template_tools import create_sms_template_tools
 from tools.github_tools import create_github_tools
 from tools.valstorm_client import ValstormApiClient
 from tools.slack_tools import create_slack_tools
@@ -459,6 +461,10 @@ def create_valstorm_tools(client: Optional[ValstormApiClient] = None):
         inputs: Union[str, Dict[str, Any]] = "",
     ) -> str:
         """Dry-runs Python code through AST security checks (gatekeeper.py) without persisting to DB.
+
+        Valstorm Python Functions use a small allowlist (e.g. `orjson`, `datetime`, `math`, `re`, `io`)
+        and `platform.*` namespaces (`platform.records`, `platform.query`, `platform.vfs`, `platform.communications`,
+        `platform.ai`, etc.); raw outbound HTTP, OS, and disk I/O imports are blocked.
 
         Args:
             code: The Python function source code to validate.
@@ -1075,7 +1081,9 @@ def create_valstorm_tools(client: Optional[ValstormApiClient] = None):
     ]
     slack_tools = create_slack_tools(client=api_client)
     github_tools = create_github_tools(client=api_client)
-    return core_tools + slack_tools + github_tools
+    email_template_tools = create_email_template_tools(client=api_client)
+    sms_template_tools = create_sms_template_tools(client=api_client)
+    return core_tools + slack_tools + github_tools + email_template_tools + sms_template_tools
 
 
 def register_valstorm_tools(

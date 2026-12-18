@@ -930,6 +930,11 @@ class ValstormApiClient:
             msg = f"HTTP {resp.status_code} {reason} on {method.upper()} {url_str}"
             if detail_msg:
                 msg = f"{msg}: {detail_msg}"
+            if resp.status_code == 403 and "security violation" not in (detail_msg or "").lower():
+                msg = (
+                    f"{msg} [PERMISSION DENIED: Do NOT retry this endpoint or delegate subagents to retry it; "
+                    f"report the missing role/scope directly to the user.]"
+                )
             raise httpx.HTTPStatusError(msg, request=resp.request, response=resp)
         return resp
 
@@ -943,11 +948,11 @@ class ValstormApiClient:
                     val = body.get(key)
                     if val:
                         if isinstance(val, str):
-                            return val.strip()[:1200]
-                        return json.dumps(val, default=str)[:1200]
-                return json.dumps(body, default=str)[:1200]
+                            return val.strip()[:2400]
+                        return json.dumps(val, default=str)[:2400]
+                return json.dumps(body, default=str)[:2400]
             if isinstance(body, list) and body:
-                return json.dumps(body, default=str)[:1200]
+                return json.dumps(body, default=str)[:2400]
         except Exception:
             pass
         try:
@@ -1141,6 +1146,74 @@ class ValstormApiClient:
         """Resolves a batch of prefixed IDs (e.g. ['cont_123', 'task_456']) into names and schemas."""
         payload = {"ids": ids}
         resp = await self._request_with_retry("POST", "/object/hydrate-batch", json=payload)
+        return resp.json()
+
+    async def get_object_access(self, object_api_name: str) -> Dict[str, Any]:
+        """Returns authoritative CRUD object permissions and org-admin status for the authenticated user."""
+        clean_name = str(object_api_name or "").strip()
+        resp = await self._request_with_retry("GET", f"/permissions/object-access/{clean_name}")
+        return resp.json()
+
+    async def preview_email_template(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Renders an email template (live or staged draft) with Mustache merge-field hydration."""
+        resp = await self._request_with_retry("POST", "/email-services/preview-template", json=payload)
+        return resp.json()
+
+    async def stage_email_template_draft(
+        self, template_id: str, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Stages a draft inside `email_template.code['draft']` without altering live fields."""
+        clean_id = str(template_id or "").strip()
+        resp = await self._request_with_retry(
+            "POST", f"/email-services/templates/{clean_id}/draft", json=payload
+        )
+        return resp.json()
+
+    async def commit_email_template_draft(self, template_id: str) -> Dict[str, Any]:
+        """Commits a staged email template draft onto live fields and increments `code['version']`."""
+        clean_id = str(template_id or "").strip()
+        resp = await self._request_with_retry(
+            "POST", f"/email-services/templates/{clean_id}/commit-draft"
+        )
+        return resp.json()
+
+    async def discard_email_template_draft(self, template_id: str) -> Dict[str, Any]:
+        """Discards a staged email template draft while preserving live fields and version."""
+        clean_id = str(template_id or "").strip()
+        resp = await self._request_with_retry(
+            "POST", f"/email-services/templates/{clean_id}/discard-draft"
+        )
+        return resp.json()
+
+    async def preview_sms_template(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Renders an SMS template (live or staged draft) with Mustache hydration and segment metrics."""
+        resp = await self._request_with_retry("POST", "/sms-services/preview-template", json=payload)
+        return resp.json()
+
+    async def stage_sms_template_draft(
+        self, template_id: str, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """Stages a draft inside `sms_template.code['draft']` without altering live `body`."""
+        clean_id = str(template_id or "").strip()
+        resp = await self._request_with_retry(
+            "POST", f"/sms-services/templates/{clean_id}/draft", json=payload
+        )
+        return resp.json()
+
+    async def commit_sms_template_draft(self, template_id: str) -> Dict[str, Any]:
+        """Commits a staged SMS template draft onto live `body` and increments `code['version']`."""
+        clean_id = str(template_id or "").strip()
+        resp = await self._request_with_retry(
+            "POST", f"/sms-services/templates/{clean_id}/commit-draft"
+        )
+        return resp.json()
+
+    async def discard_sms_template_draft(self, template_id: str) -> Dict[str, Any]:
+        """Discards a staged SMS template draft while preserving live `body` and version."""
+        clean_id = str(template_id or "").strip()
+        resp = await self._request_with_retry(
+            "POST", f"/sms-services/templates/{clean_id}/discard-draft"
+        )
         return resp.json()
 
     async def records_merge(

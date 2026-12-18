@@ -81,6 +81,10 @@ from tools.ephemeral_guide_tools import (
     EPHEMERAL_GUIDE_SYSTEM_GUIDANCE,
     register_ephemeral_guide_tools,
 )
+from tools.browser_diagnostic_tools import (
+    BROWSER_DIAGNOSTICS_SYSTEM_GUIDANCE,
+    register_browser_diagnostic_tools,
+)
 from tools import register_tier1_tools
 
 # Configure environment variables so Valstorm Agent identifies as Valstorm Agent Runtime
@@ -239,12 +243,14 @@ app.add_middleware(
 )
 
 
-# Active in-flight run queues: run_id -> asyncio.Queue
-active_run_event_queues: Dict[str, asyncio.Queue] = {}
+# Active in-flight run queues: run_id -> asyncio.Queue / RunEventQueueProxy
+active_run_event_queues: Dict[str, Any] = {}
 active_run_tasks: Dict[str, asyncio.Task] = {}
 active_chat_runs: Dict[str, str] = {}
 # Tenant ownership per active run: run_id -> (org_id, user_id)
 active_run_tenants: Dict[str, tuple[Optional[str], Optional[str]]] = {}
+
+from core.run_event_bus import RunEventQueueProxy, run_event_bus
 
 
 def _is_cloud_server_mode() -> bool:
@@ -271,12 +277,13 @@ def _verify_run_tenant_access(
     resolved_run_id: str,
     authorization: Optional[str],
     x_valstorm_token: Optional[str],
+    owner_override: Optional[tuple[Optional[str], Optional[str]]] = None,
 ) -> None:
     """When a caller supplies a Valstorm token for a run endpoint, verify it matches the run's tenant."""
     caller_token = _extract_bearer_or_header_token(authorization, x_valstorm_token)
     if not caller_token:
         return
-    owner = active_run_tenants.get(resolved_run_id)
+    owner = owner_override if owner_override is not None else active_run_tenants.get(resolved_run_id)
     if not owner:
         return
     owner_org, owner_user = owner
@@ -318,6 +325,14 @@ class RunRequestPayload(BaseModel):
     ui_bridge_enabled: Optional[bool] = False
     desktop_bridge_url: Optional[str] = None
     desktop_bridge_token: Optional[str] = None
+    client_tab_id: Optional[str] = None
+    browser_context: Optional[Dict[str, Any]] = None
+
+
+class ClientToolResultPayload(BaseModel):
+    request_id: str
+    result: Dict[str, Any] = Field(default_factory=dict)
+    error: Optional[str] = None
 
 
 class RunResponse(BaseModel):
@@ -1096,7 +1111,33 @@ async def _execute_agent_run(
                 desktop_ui_active = True
 
         # Always register Just-In-Time Ephemeral Walkthrough tools (works on both cloud & local runtimes)
-        register_ephemeral_guide_tools(tools)
+        if hasattr(tools, "register"):
+            register_ephemeral_guide_tools(tools)
+
+            # Register Browser Audio & ValPhone Self-Service Diagnostic Tools.
+            # `build_audio_troubleshooter_card` is always available; live WebSocket RPC tools
+            # (`browser_audio_diagnostics`, `browser_apply_audio_settings`) activate whenever
+            # the browser supplies a `client_tab_id`.
+            effective_client_tab_id = (
+                (payload.client_tab_id or "").strip()
+                or (
+                    str((payload.user_context or {}).get("client_tab_id") or "").strip()
+                    if isinstance(payload.user_context, dict)
+                    else ""
+                )
+            )
+            if payload.browser_context and isinstance(payload.browser_context, dict):
+                if payload.user_context is None:
+                    payload.user_context = {}
+                if isinstance(payload.user_context, dict) and not payload.user_context.get("browser_context"):
+                    payload.user_context["browser_context"] = payload.browser_context
+            register_browser_diagnostic_tools(
+                tools,
+                run_id=run_id,
+                client_tab_id=effective_client_tab_id or None,
+                event_queue=queue,
+                bus=run_event_bus,
+            )
 
         # Enforce declarative HIPAA tool gating when organization hipaa_mode=True
         try:
@@ -1177,6 +1218,15 @@ async def _execute_agent_run(
         ):
             session.messages[0].content = (
                 f"{session.messages[0].content}\n\n{EPHEMERAL_GUIDE_SYSTEM_GUIDANCE}"
+            )
+
+        if (
+            session.messages
+            and session.messages[0].role == "system"
+            and "## Browser Audio & ValPhone Self-Service Diagnostics" not in (session.messages[0].content or "")
+        ):
+            session.messages[0].content = (
+                f"{session.messages[0].content}\n\n{BROWSER_DIAGNOSTICS_SYSTEM_GUIDANCE}"
             )
 
         # Hydrate any missing cloud messages (e.g. from /help, mobile or web) before executing turn
@@ -1857,17 +1907,63 @@ def _resolve_active_run_id(target_id: str) -> Optional[str]:
 @app.get("/health")
 async def health_check():
     """Health check endpoint."""
+    import socket
     from core.native_bridge import is_native_available
     plat = "windows" if sys.platform == "win32" else ("mac" if sys.platform == "darwin" else "linux")
     return {
         "status": "ok",
         "engine": "valstorm-agent",
+        "pod_name": os.environ.get("HOSTNAME") or socket.gethostname(),
         "platform": plat,
-        "port": int(os.environ.get("VALSTORM_AGENT_PORT", "8650")),
+        "port": int(os.environ.get("VALSTORM_AGENT_PORT", os.environ.get("PORT", "8650"))),
         "mode": os.environ.get("VALSTORM_AGENT_MODE", "host"),
         "default_sandbox": os.environ.get("VALSTORM_DEFAULT_SANDBOX", "host"),
         "native_acceleration": is_native_available(),
     }
+
+
+@app.get("/health/diagnostics")
+async def health_diagnostics(check_deps: bool = False):
+    """Internal runtime wiring diagnostics for canary preflight (never exposes secrets)."""
+    import socket
+    from core.azure_sandbox import resolve_sandbox_backend
+    from tools.web_tools import _resolve_default_scraper_service_url
+
+    sandbox_backend = resolve_sandbox_backend()
+    code_pool_ok = bool(os.environ.get("AZURE_SANDBOX_CODE_POOL_ENDPOINT", "").strip())
+    web_pool_ok = bool(os.environ.get("AZURE_SANDBOX_WEB_POOL_ENDPOINT", "").strip())
+    scraper_url = _resolve_default_scraper_service_url()
+    redis_configured = run_event_bus.is_configured
+    redis_connected = await run_event_bus.ping() if redis_configured else False
+
+    diag: Dict[str, Any] = {
+        "status": "ok",
+        "pod_name": os.environ.get("HOSTNAME") or socket.gethostname(),
+        "mode": os.environ.get("VALSTORM_AGENT_MODE", "host"),
+        "default_sandbox": os.environ.get("VALSTORM_DEFAULT_SANDBOX", "host"),
+        "sandbox_backend_resolved": sandbox_backend or "e2b",
+        "azure_code_pool_configured": code_pool_ok,
+        "azure_web_pool_configured": web_pool_ok,
+        "redis_event_bus_configured": redis_configured,
+        "redis_event_bus_connected": redis_connected,
+        "web_scraper_url_resolved": scraper_url,
+    }
+
+    if check_deps:
+        import httpx
+        scraper_health = scraper_url.removesuffix("/v1").rstrip("/") + "/health"
+        t0 = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                r = await client.get(scraper_health)
+            diag["web_scraper_reachable"] = r.status_code == 200
+            diag["web_scraper_status"] = r.status_code
+        except Exception as exc:
+            diag["web_scraper_reachable"] = False
+            diag["web_scraper_error"] = type(exc).__name__
+        diag["web_scraper_latency_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+
+    return diag
 
 
 def _resolve_memories_store_for_request(
@@ -1979,7 +2075,7 @@ async def create_run(
         )
 
     run_id = (payload.run_id and payload.run_id.strip()) or f"run_{int(time.time() * 1000)}_{uuid.uuid4().hex[:6]}"
-    queue = asyncio.Queue()
+    queue = RunEventQueueProxy(run_id, bus=run_event_bus)
     active_run_event_queues[run_id] = queue
     for cid_key in (payload.chat_id, payload.session_id):
         if cid_key:
@@ -2008,6 +2104,15 @@ async def create_run(
     if owner_org or owner_user:
         active_run_tenants[run_id] = (owner_org, owner_user)
 
+    if run_event_bus.is_configured:
+        await run_event_bus.register_run(
+            run_id,
+            chat_id=payload.chat_id,
+            session_id=payload.session_id,
+            owner_org=owner_org,
+            owner_user=owner_user,
+        )
+
     task = asyncio.create_task(
         _execute_agent_run(
             run_id,
@@ -2017,7 +2122,13 @@ async def create_run(
             valstorm_base_url=v_base_url,
         )
     )
+    cancel_watcher: Optional[asyncio.Task] = None
+    if run_event_bus.is_configured:
+        cancel_watcher = asyncio.create_task(run_event_bus.watch_cancel(run_id, task))
+
     def _ensure_queue_closed(t: asyncio.Task):
+        if cancel_watcher is not None and not cancel_watcher.done():
+            cancel_watcher.cancel()
         for cid_key in (payload.chat_id, payload.session_id):
             if cid_key and active_chat_runs.get(cid_key) == run_id:
                 active_chat_runs.pop(cid_key, None)
@@ -2050,45 +2161,70 @@ async def stream_run_events(
 ):
     """Server-Sent Events (SSE) stream for real-time typewriter chunks and tool badges."""
     resolved_id = _resolve_active_run_id(run_id)
-    if not resolved_id:
-        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found or already closed.")
+    queue = active_run_event_queues.get(resolved_id) if resolved_id else None
 
-    _verify_run_tenant_access(resolved_id, authorization, x_valstorm_token)
+    if resolved_id and queue is not None:
+        _verify_run_tenant_access(resolved_id, authorization, x_valstorm_token)
 
-    queue = active_run_event_queues.get(resolved_id)
-    if not queue:
-        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found or already closed.")
+        async def sse_generator():
+            try:
+                while True:
+                    try:
+                        item = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+                        continue
+                    if item is None:
+                        # Stream completed
+                        yield f"data: [DONE]\n\n"
+                        break
+                    data_str = json.dumps(item)
+                    yield f"data: {data_str}\n\n"
+            finally:
+                active_run_event_queues.pop(resolved_id, None)
+                running_task = active_run_tasks.get(resolved_id)
+                if not running_task or running_task.done():
+                    active_run_tasks.pop(resolved_id, None)
+                    active_run_tenants.pop(resolved_id, None)
 
-    async def sse_generator():
-        try:
-            while True:
-                try:
-                    item = await asyncio.wait_for(queue.get(), timeout=15.0)
-                except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
-                    continue
-                if item is None:
-                    # Stream completed
-                    yield f"data: [DONE]\n\n"
-                    break
-                data_str = json.dumps(item)
-                yield f"data: {data_str}\n\n"
-        finally:
-            active_run_event_queues.pop(resolved_id, None)
-            running_task = active_run_tasks.get(resolved_id)
-            if not running_task or running_task.done():
-                active_run_tasks.pop(resolved_id, None)
-                active_run_tenants.pop(resolved_id, None)
+        return StreamingResponse(
+            sse_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
-    return StreamingResponse(
-        sse_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    # Cross-replica fallback via Redis Event Bus (when POST /v1/runs landed on another pod
+    # or a fast run finished before GET /events arrived).
+    if run_event_bus.is_configured:
+        remote_id = await run_event_bus.resolve_run_id(run_id)
+        if remote_id:
+            owner = await run_event_bus.get_run_owner(remote_id)
+            _verify_run_tenant_access(remote_id, authorization, x_valstorm_token, owner_override=owner)
+            logger.info("[%s] Streaming cross-replica SSE events via Redis event bus", remote_id)
+
+            async def redis_sse_generator():
+                async for item in run_event_bus.stream_events(remote_id, keepalive_sec=15.0):
+                    if item is None:
+                        yield ": keepalive\n\n"
+                        continue
+                    yield f"data: {json.dumps(item)}\n\n"
+                yield "data: [DONE]\n\n"
+
+            return StreamingResponse(
+                redis_sse_generator(),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                    "X-Accel-Buffering": "no",
+                },
+            )
+
+    raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found or already closed.")
 
 
 @app.delete("/v1/runs/{run_id}")
@@ -2097,7 +2233,7 @@ async def cancel_run(
     authorization: Optional[str] = Header(None),
     x_valstorm_token: Optional[str] = Header(None, alias="x-valstorm-token"),
 ):
-    """Cancels an in-flight agent run."""
+    """Cancels an in-flight agent run (supports cross-replica cancellation via Redis)."""
     resolved_id = _resolve_active_run_id(run_id)
     if resolved_id:
         _verify_run_tenant_access(resolved_id, authorization, x_valstorm_token)
@@ -2106,12 +2242,58 @@ async def cancel_run(
     queue = active_run_event_queues.get(resolved_id) if resolved_id else None
 
     if not task and not queue:
+        if run_event_bus.is_configured:
+            remote_id = await run_event_bus.resolve_run_id(run_id)
+            if remote_id:
+                owner = await run_event_bus.get_run_owner(remote_id)
+                _verify_run_tenant_access(remote_id, authorization, x_valstorm_token, owner_override=owner)
+                await run_event_bus.request_cancel(remote_id)
+                return {"status": "cancelling", "run_id": remote_id}
         raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found or already completed.")
 
     if task and not task.done():
         task.cancel()
 
     return {"status": "cancelling", "run_id": resolved_id or run_id}
+
+
+@app.post("/v1/runs/{run_id}/client-tool-result")
+async def submit_client_tool_result_endpoint(
+    run_id: str,
+    payload: ClientToolResultPayload,
+    authorization: Optional[str] = Header(None),
+    x_valstorm_token: Optional[str] = Header(None, alias="x-valstorm-token"),
+):
+    """Receives an authenticated browser/client diagnostic tool result for an active run (cross-replica safe)."""
+    req_id = (payload.request_id or "").strip()
+    if not req_id:
+        raise HTTPException(status_code=400, detail="request_id is required.")
+
+    resolved_id = _resolve_active_run_id(run_id)
+    if resolved_id:
+        _verify_run_tenant_access(resolved_id, authorization, x_valstorm_token)
+    elif run_event_bus.is_configured:
+        remote_id = await run_event_bus.resolve_run_id(run_id)
+        if not remote_id:
+            raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found or already completed.")
+        owner = await run_event_bus.get_run_owner(remote_id)
+        _verify_run_tenant_access(remote_id, authorization, x_valstorm_token, owner_override=owner)
+        resolved_id = remote_id
+    else:
+        raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found or already completed.")
+
+    delivered = await run_event_bus.publish_client_tool_result(
+        resolved_id,
+        req_id,
+        result=payload.result,
+        error=payload.error,
+    )
+    return {
+        "status": "accepted",
+        "run_id": resolved_id,
+        "request_id": req_id,
+        "delivered": bool(delivered),
+    }
 
 
 @app.get("/v1/models")

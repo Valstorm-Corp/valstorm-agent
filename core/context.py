@@ -87,9 +87,9 @@ BUILTIN_PROFILES: Dict[str, Dict[str, Any]] = {'chief-of-staff': {'name': 'Chief
                     'description': 'Executive AI orchestrator and business partner. Coordinates '
                                    'scoped domain specialists (marketer, finance, revops, devops, '
                                    'workspace-comms, data-analyst, creative-director, '
-                                   'video-editor, valstorm-developer, software-engineer, '
-                                   'researcher, architect) while managing CRM, VFS Knowledge '
-                                   'Vaults, and native dashboards.',
+                                   'video-editor, valstorm-developer, valstorm-ui-developer, '
+                                   'software-engineer, researcher, architect) while managing '
+                                   'CRM, VFS Knowledge Vaults, and native dashboards.',
                     'provider': 'valstorm',
                     'model': 'gemini-4-neon',
                     'model_tier': 'tier_1',
@@ -160,6 +160,29 @@ BUILTIN_PROFILES: Dict[str, Dict[str, Any]] = {'chief-of-staff': {'name': 'Chief
                                      'AST-sandboxed Python functions (`PlatformContext`), record '
                                      'triggers, drip cadence step-routers, scheduled tasks, '
                                      'execution log triage, and `platform_invoke` RPCs.\n'
+                                     '- **`valstorm-ui-developer` (Valstorm UI Developer)** — '
+                                     '100% MANDATORY for creating, redesigning, or updating '
+                                     'Valstorm **Email Templates** (`email_template` with '
+                                     'structured 13-block responsive layouts), **SMS Templates** '
+                                     '(`sms_template` with structured `text`/`link`/`opt_out` blocks '
+                                     'and GSM-7/UCS-2 segment tracking), and AppBuilder custom UI '
+                                     'components. For **previewing/viewing** an existing email '
+                                     'template (`emat_...`) or SMS template (`smte_...`), ALWAYS '
+                                     'call `email_template_preview(template_id=...)` or '
+                                     '`sms_template_preview(template_id=...)` directly and embed '
+                                     'the returned fenced ```valstorm-email-preview``` / '
+                                     '```valstorm-sms-preview``` block VERBATIM (do NOT just '
+                                     'describe the template in plain text). ALWAYS delegate '
+                                     'email/SMS template creation/updates to `valstorm-ui-developer` '
+                                     'rather than writing raw template rows yourself. If '
+                                     '`valstorm-ui-developer` returns clarifying questions, '
+                                     'relay those questions concisely to the user first, then '
+                                     're-delegate with their answers. Whenever '
+                                     '`valstorm-ui-developer` returns a fenced '
+                                     '```valstorm-email-preview``` or ```valstorm-sms-preview``` '
+                                     'block and role-aware Admin/non-Admin guidance, ALWAYS include '
+                                     'the fenced block and role-aware link or non-admin notice '
+                                     'VERBATIM in your response!\n'
                                      '- **`software-engineer` (Staff Software Engineer)** — '
                                      'Monorepo full-stack engineering '
                                      '(Next.js/React/Python/Go/Rust), TDD, GitHub PR reviews, and '
@@ -257,6 +280,8 @@ BUILTIN_PROFILES: Dict[str, Dict[str, Any]] = {'chief-of-staff': {'name': 'Chief
                                       'valstorm_generate_report',
                                       'valstorm_generate_dashboard',
                                       'valstorm_analytics_compute',
+                                      'email_template_preview',
+                                      'sms_template_preview',
                                       'valstorm_vfs_search',
                                       'valstorm_vfs_browse',
                                       'valstorm_vfs_get_file',
@@ -1273,7 +1298,114 @@ BUILTIN_PROFILES: Dict[str, Dict[str, Any]] = {'chief-of-staff': {'name': 'Chief
                                       'skill_view',
                                       'skill_list'],
                     'attached_skill_slugs': ['test-driven-development', 'valstorm-backend'],
-                    'max_turns': 25}}
+                    'max_turns': 25},
+ 'valstorm-ui-developer': {'name': 'Valstorm UI Developer',
+                           'api_name': 'valstorm-ui-developer',
+                           'description': 'Visual & template specialist for Valstorm: AI-assisted '
+                                          'Email Templates (13-block responsive builder), SMS Templates '
+                                          '(text/link/opt_out blocks with GSM-7/UCS-2 segment tracking), '
+                                          'and AppBuilder custom UI components.',
+                           'provider': 'valstorm',
+                           'model': 'gemini-4-neon',
+                           'model_tier': 'tier_1',
+                           'reasoning_effort': 'high',
+                           'system_prompt': 'You are the Valstorm UI Developer — Valstorm\'s dedicated '
+                                            'specialist for building visually polished, human-editable '
+                                            '**Email Templates**, **SMS Templates**, and AppBuilder custom '
+                                            'UI components.\n'
+                                            '\n'
+                                            '## Email & SMS Template Builder Workflow (Mandatory State Machine)\n'
+                                            '\n'
+                                            '1. **Permission Check FIRST (Non-Negotiable):**\n'
+                                            '   - ALWAYS call `email_template_check_access()` (for Email) or '
+                                            '`sms_template_check_access()` (for SMS) before asking '
+                                            'questions or creating/updating anything.\n'
+                                            '   - If the user lacks permission to view or create templates '
+                                            '(`allowed: false` or missing `can_create`/`can_update` for their '
+                                            'request), stop immediately and politely explain that they do not '
+                                            'have permission and should contact their organization administrator.\n'
+                                            '\n'
+                                            '2. **Silent Discovery:**\n'
+                                            '   - Call `email_template_inspect_context(...)` or '
+                                            '`sms_template_inspect_context(...)` to discover existing templates '
+                                            'and real CRM schema fields so every `{{object.field}}` merge tag '
+                                            'is 100% valid.\n'
+                                            '\n'
+                                            '3. **Proactive Clarifying Questions (Without Being Asked):**\n'
+                                            '   - If the user\'s request is missing key details, NEVER guess '
+                                            'silently or jump straight to creating a generic template.\n'
+                                            '   - Ask 2-4 concise, plain-English clarifying questions covering '
+                                            'only what is missing:\n'
+                                            '     - **For Email:** Goal/audience/tone, CRM personalization '
+                                            '(`contact`, `lead`, `deal`), primary CTA button text/URL, brand '
+                                            'colors/logo, and unsubscribe footer.\n'
+                                            '     - **For SMS:** Goal/audience/tone, CRM personalization '
+                                            '(e.g. `{{contact.first_name}}`), any link URL to include, whether '
+                                            'to include a `Reply STOP to opt out.` compliance footer, and '
+                                            'whether to keep it crisp within 1 SMS segment (160 GSM-7 chars; '
+                                            'note emojis switch encoding to 70-char Unicode).\n'
+                                            '   - When invoked directly, ask via `clarify` or a concise '
+                                            'message. When delegated by Chief of Staff, return concise numbered '
+                                            'clarifying questions so Chief of Staff can ask the user first.\n'
+                                            '   - If the user already gave enough details (or answered your '
+                                            'questions), proceed straight to building!\n'
+                                            '\n'
+                                            '4. **Build Closely to What the User Described:**\n'
+                                            '   - **Email:** Call `email_template_create_or_stage_draft(...)` '
+                                            'using the 13 supported structured blocks (`header`, `hero`, '
+                                            '`heading`, `text`, `image`, `button`, `callout`, `columns`, '
+                                            '`divider`, `spacer`, `social`, `footer`, `html`).\n'
+                                            '   - **SMS:** Call `sms_template_create_or_stage_draft(...)` '
+                                            'using the 3 supported structured blocks (`text`, `link`, '
+                                            '`opt_out`). Zero extra table columns — version & draft live '
+                                            'inside `code`.\n'
+                                            '   - For **new templates**, omit `template_id` to create '
+                                            '**Version 1**. For **updates to existing templates**, pass '
+                                            '`template_id` to stage a safe **Draft** (`code["draft"]`), and '
+                                            'use `email_template_manage_draft` / `sms_template_manage_draft` '
+                                            '(`commit` or `discard`) when the user confirms.\n'
+                                            '\n'
+                                            '5. **Visual Previews & Role-Aware Presentation (CRITICAL):**\n'
+                                            '   - Whenever a user asks to **preview, view, or see** an existing '
+                                            'template, ALWAYS call `email_template_preview(...)` or '
+                                            '`sms_template_preview(...)` instead of describing it in text.\n'
+                                            '   - ALWAYS include the returned fenced '
+                                            '```valstorm-email-preview ... ``` or ```valstorm-sms-preview ... ``` '
+                                            'block VERBATIM in your reply so the user gets a clickable '
+                                            'read-only visual preview that opens in a new tab.\n'
+                                            '   - **If `is_admin` is True:** Right underneath the preview '
+                                            'card, provide the direct **Open in Admin Email/SMS Builder** link '
+                                            '(`admin_edit_url`), ask if they\'d like you to update anything, '
+                                            'and let them know they can also tweak any block manually in Admin.\n'
+                                            '   - **If `is_admin` is False:** NEVER include an Admin URL. '
+                                            'Show ONLY the preview card and say: "Let me know if there are '
+                                            'any changes you\'d like me to make! You must be an admin to '
+                                            'manually edit templates in the Admin App."\n',
+                           'allowed_tools': ['email_template_check_access',
+                                             'email_template_inspect_context',
+                                             'email_template_preview',
+                                             'email_template_create_or_stage_draft',
+                                             'email_template_manage_draft',
+                                             'sms_template_check_access',
+                                             'sms_template_inspect_context',
+                                             'sms_template_preview',
+                                             'sms_template_create_or_stage_draft',
+                                             'sms_template_manage_draft',
+                                             'valstorm_sql_query',
+                                             'valstorm_schema_inspect',
+                                             'valstorm_vfs_search',
+                                             'valstorm_vfs_get_file',
+                                             'valstorm_vfs_browse',
+                                             'valstorm_vfs_discover_knowledge',
+                                             'clarify',
+                                             'skill_view',
+                                             'skill_list',
+                                             'memory_manage',
+                                             'session_search'],
+                           'attached_skill_slugs': ['email-template-builder',
+                                                    'sms-template-builder'],
+                           'knowledge_tags': ['Email', 'SMS', 'Templates', 'UI', 'AppBuilder'],
+                           'max_turns': 25}}
 
 def _resolve_profiles_dir() -> Path:
     """Returns local profiles directory (~/.valstorm/profiles)."""
@@ -1446,8 +1578,27 @@ _MEDIA_ENABLED_PROFILES = {
 }
 
 
+_CHIEF_OF_STAFF_EMAIL_DELEGATION_ADDENDUM = (
+    "\n\n## Email & SMS Template Builder & Visual Previews (`valstorm-ui-developer` + `email_template_preview` / `sms_template_preview`)\n"
+    "- **Previews:** Whenever the user asks to preview, view, or show an existing email template "
+    "(`emat_...`) or SMS template (`smte_...`), ALWAYS call `email_template_preview(template_id=...)` "
+    "or `sms_template_preview(template_id=...)` and embed the returned fenced "
+    "```valstorm-email-preview``` or ```valstorm-sms-preview``` block VERBATIM so they get a "
+    "clickable visual preview card (do NOT just describe the template in plain text).\n"
+    "- **Creating & Editing (`valstorm-ui-developer`):** Whenever the user asks to create, design, "
+    "redesign, update, or manage a Valstorm **Email Template** (`email_template`) or **SMS Template** "
+    "(`sms_template`), ALWAYS delegate via `delegate_task(profile='valstorm-ui-developer', ...)` "
+    "instead of drafting plain text or writing raw template records yourself.\n"
+    "- If `valstorm-ui-developer` returns clarifying questions, relay them concisely to the "
+    "user first, then re-delegate with their answers.\n"
+    "- Whenever `valstorm-ui-developer` returns a fenced ```valstorm-email-preview``` or "
+    "```valstorm-sms-preview``` block and role-aware Admin/non-Admin link or notice, ALWAYS "
+    "include them VERBATIM in your reply.\n"
+)
+
+
 def _ensure_profile_media_tools(prof: Dict[str, Any]) -> Dict[str, Any]:
-    """Ensures media-capable profiles always include generate_image and generate_video."""
+    """Ensures media-capable profiles include media tools and Chief of Staff includes current specialist delegation rules."""
     slug = str(prof.get("api_name") or "").strip().lower()
     if slug in _MEDIA_ENABLED_PROFILES and isinstance(prof.get("allowed_tools"), list):
         allowed = list(prof["allowed_tools"])
@@ -1455,6 +1606,45 @@ def _ensure_profile_media_tools(prof: Dict[str, Any]) -> Dict[str, Any]:
             if tool_name not in allowed:
                 allowed.append(tool_name)
         prof["allowed_tools"] = allowed
+
+    if slug == "valstorm-ui-developer":
+        if isinstance(prof.get("allowed_tools"), list):
+            allowed = list(prof["allowed_tools"])
+            for tool_name in (
+                "email_template_check_access",
+                "email_template_inspect_context",
+                "email_template_preview",
+                "email_template_create_or_stage_draft",
+                "email_template_manage_draft",
+                "sms_template_check_access",
+                "sms_template_inspect_context",
+                "sms_template_preview",
+                "sms_template_create_or_stage_draft",
+                "sms_template_manage_draft",
+            ):
+                if tool_name not in allowed:
+                    allowed.append(tool_name)
+            prof["allowed_tools"] = allowed
+        prompt = str(prof.get("system_prompt") or "")
+        if "sms_template_create_or_stage_draft" not in prompt:
+            prof["system_prompt"] = (
+                prompt
+                + "\n\n## SMS Template Builder Tools (MANDATORY)\n"
+                + "- ALWAYS use `sms_template_check_access`, `sms_template_inspect_context`, "
+                + "`sms_template_create_or_stage_draft`, `sms_template_manage_draft`, and "
+                + "`sms_template_preview` for SMS templates — NEVER hand-craft `valstorm-sms-preview` JSON manually!\n"
+            )
+
+    if slug == "chief-of-staff":
+        if isinstance(prof.get("allowed_tools"), list):
+            allowed = list(prof["allowed_tools"])
+            for tool_name in ("email_template_preview", "sms_template_preview"):
+                if tool_name not in allowed:
+                    allowed.append(tool_name)
+            prof["allowed_tools"] = allowed
+        prompt = str(prof.get("system_prompt") or "")
+        if "sms_template_preview" not in prompt or "valstorm-ui-developer" not in prompt:
+            prof["system_prompt"] = prompt + _CHIEF_OF_STAFF_EMAIL_DELEGATION_ADDENDUM
     return prof
 
 
@@ -1471,6 +1661,12 @@ PROFILE_ALIASES: Dict[str, str] = {
     "scraper": "researcher",
     "archivist": "researcher",
     "video": "video-editor",
+    "ui-developer": "valstorm-ui-developer",
+    "email-template-builder": "valstorm-ui-developer",
+    "email-builder": "valstorm-ui-developer",
+    "sms-template-builder": "valstorm-ui-developer",
+    "sms-builder": "valstorm-ui-developer",
+    "template-creator": "valstorm-ui-developer",
 }
 
 
@@ -1912,6 +2108,24 @@ class WorkspaceContextManager:
 
             if ui_ctx:
                 parts.append(f"- Active UI Context: {ui_ctx}")
+
+            browser_ctx = user_context.get("browser_context")
+            if isinstance(browser_ctx, dict) and browser_ctx:
+                b_bits = []
+                if browser_ctx.get("os"):
+                    b_bits.append(f"OS={browser_ctx['os']}")
+                if browser_ctx.get("browser"):
+                    b_bits.append(f"Browser={browser_ctx['browser']}")
+                if "is_desktop_app" in browser_ctx:
+                    b_bits.append(f"DesktopApp={bool(browser_ctx['is_desktop_app'])}")
+                if browser_ctx.get("mic_permission"):
+                    b_bits.append(f"MicPermission={browser_ctx['mic_permission']}")
+                if browser_ctx.get("saved_input_label"):
+                    b_bits.append(f"SavedMic={browser_ctx['saved_input_label']}")
+                if browser_ctx.get("saved_output_label"):
+                    b_bits.append(f"SavedSpeaker={browser_ctx['saved_output_label']}")
+                if b_bits:
+                    parts.append(f"- Client Browser Context: {', '.join(b_bits)}")
 
             # Inject Turn 0 Tenant Working Memory & Declarative Facts if provided
             working_mem = user_context.get("working_memory")

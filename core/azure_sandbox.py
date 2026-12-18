@@ -745,7 +745,7 @@ class AzureDynamicSessionsSandbox(BaseSandbox):
 
 
 def resolve_sandbox_backend(backend_override: Optional[str] = None) -> str:
-    """Normalizes the configured cloud sandbox backend (`SANDBOX_BACKEND`).
+    """Normalizes the configured cloud sandbox backend (`SANDBOX_BACKEND` or `AGENT_SANDBOX_BACKEND`).
 
     Returns:
       - 'azure_sessions' when configured for Azure Container Apps Dynamic Sessions
@@ -757,7 +757,11 @@ def resolve_sandbox_backend(backend_override: Optional[str] = None) -> str:
     raw = (
         backend_override
         if backend_override is not None
-        else os.environ.get("SANDBOX_BACKEND", "")
+        else (
+            os.environ.get("SANDBOX_BACKEND")
+            or os.environ.get("AGENT_SANDBOX_BACKEND")
+            or ""
+        )
     ).strip().lower()
 
     if raw in ("azure_sessions", "azure-sessions", "azure_dynamic_sessions", "dynamic_sessions", "azure"):

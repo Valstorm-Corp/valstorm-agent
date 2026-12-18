@@ -106,8 +106,13 @@ def _get_vision_providers(
         from providers.gemini import GeminiProvider
         token, base_url = scoped_auth
         ai_base = base_url.rstrip("/")
-        if not ai_base.endswith("/ai"):
-            ai_base = f"{ai_base}/ai"
+        if not ai_base.endswith("/v1") and "/v1/" not in ai_base:
+            ai_base = f"{ai_base}/v1"
+        if not ai_base.endswith("/ai/gemini"):
+            if ai_base.endswith("/ai"):
+                ai_base = f"{ai_base}/gemini"
+            else:
+                ai_base = f"{ai_base}/ai/gemini"
         candidates.append((
             GeminiProvider(api_key=token, backend="valstorm", valstorm_base_url=ai_base),
             "valstorm",

@@ -5,6 +5,7 @@ import base64
 from collections import OrderedDict
 import hashlib
 import io
+import logging
 import mimetypes
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import re
 import threading
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple, Union
+from urllib.parse import parse_qs, urlparse
 
 from core.models import Message, StreamEvent, StreamEventType, UsageMetadata
 from core.retry import (
@@ -20,6 +22,8 @@ from core.retry import (
     execute_with_retry,
     is_retryable_error,
 )
+
+logger = logging.getLogger("vsagent.providers.base")
 
 IMAGE_EXT_MIME_MAP = {
     ".png": "image/png",
@@ -236,17 +240,107 @@ def fetch_vfs_image(file_id: str) -> Optional[Tuple[bytes, str]]:
             if not is_valid_multimodal_mime(mime_type):
                 return None
 
-            # If presigned URL
-            if data.get("url"):
-                img_resp = client.get(data["url"])
-                if img_resp.status_code == 200 and len(img_resp.content) <= MAX_INLINE_MEDIA_BYTES:
-                    return img_resp.content, mime_type
-            elif data.get("text_content") and ext == ".svg":
+            api_base = base_url.rstrip("/")
+            file_url = str(data.get("url") or data.get("download_url") or "").strip()
+            is_public = bool(data.get("is_public"))
+            is_private_public_stream = ("/vfs/public/stream" in file_url) and not is_public
+
+            # 1. Try direct/presigned/public URL when available (skip guaranteed-404 /vfs/public/stream on private files)
+            if file_url and not is_private_public_stream:
+                try:
+                    img_resp = client.get(file_url)
+                    if (
+                        img_resp.status_code == 200
+                        and img_resp.content
+                        and len(img_resp.content) <= MAX_INLINE_MEDIA_BYTES
+                    ):
+                        return img_resp.content, mime_type
+                except Exception as exc:
+                    logger.debug("Direct VFS image URL fetch failed for %s: %s", clean_id, exc)
+
+            # 2. Authenticated VFS download / stream endpoints (works for private Azure Blob / HIPAA storage)
+            for auth_endpoint in (
+                f"{api_base}/vfs/download/{clean_id}",
+                f"{api_base}/files/stream/{clean_id}",
+            ):
+                try:
+                    dl_resp = client.get(auth_endpoint, headers=headers)
+                    if (
+                        dl_resp.status_code == 200
+                        and dl_resp.content
+                        and len(dl_resp.content) <= MAX_INLINE_MEDIA_BYTES
+                    ):
+                        return dl_resp.content, mime_type
+                except Exception as exc:
+                    logger.debug("Authenticated VFS download failed at %s: %s", auth_endpoint, exc)
+
+            # 3. Inline SVG fallback
+            if data.get("text_content") and ext == ".svg":
                 raw_svg = data["text_content"].encode("utf-8")
                 if len(raw_svg) <= MAX_INLINE_MEDIA_BYTES:
                     return raw_svg, mime_type
-    except Exception:
-        pass
+
+            logger.warning(
+                "Could not download multimodal VFS file %s (is_public=%s, mime=%s)",
+                clean_id,
+                is_public,
+                mime_type,
+            )
+    except Exception as exc:
+        logger.debug("fetch_vfs_image failed for %s: %s", file_id, exc)
+    return None
+
+
+def _fetch_valstorm_stream_url_authenticated(url: str) -> Optional[Tuple[bytes, str]]:
+    """Falls back to the trusted Valstorm API base_url when a Valstorm VFS/file stream URL fails unauthenticated."""
+    try:
+        parsed = urlparse(url)
+        path = parsed.path or ""
+        query = parse_qs(parsed.query)
+
+        is_valstorm_vfs_url = any(
+            marker in path
+            for marker in ("/vfs/public/stream", "/vfs/download/", "/files/stream")
+        )
+        if not is_valstorm_vfs_url:
+            return None
+
+        # Extract explicit file_id from query param or path suffix
+        file_id = (query.get("file_id") or [""])[0].strip()
+        if not file_id:
+            for prefix in ("/vfs/public/stream/", "/vfs/download/", "/files/stream/"):
+                if prefix in path:
+                    candidate = path.split(prefix, 1)[1].strip("/").split("/", 1)[0].strip()
+                    if candidate:
+                        file_id = candidate
+                        break
+
+        if file_id:
+            return fetch_vfs_image(file_id)
+
+        location = (query.get("location") or [""])[0].strip()
+        if not location:
+            return None
+
+        from tools.valstorm_client import resolve_valstorm_auth_context
+        import httpx
+
+        token, base_url, _, _ = resolve_valstorm_auth_context()
+        if not token or not base_url:
+            return None
+
+        endpoint = f"{base_url.rstrip('/')}/files/stream"
+        headers = {"Authorization": f"Bearer {token}"}
+        with httpx.Client(timeout=20.0, follow_redirects=True) as client:
+            resp = client.get(endpoint, headers=headers, params={"location": location})
+            if resp.status_code == 200 and resp.content and len(resp.content) <= MAX_INLINE_MEDIA_BYTES:
+                ct = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+                ext = Path(location).suffix.lower()
+                mime_type = IMAGE_EXT_MIME_MAP.get(ext) or ct
+                if is_valid_multimodal_mime(mime_type):
+                    return resp.content, mime_type
+    except Exception as exc:
+        logger.debug("Authenticated Valstorm stream fallback failed for %s: %s", url, exc)
     return None
 
 
@@ -268,7 +362,7 @@ def fetch_http_image(url: str) -> Optional[Tuple[bytes, str]]:
                 return resp.content, mime_type
     except Exception:
         pass
-    return None
+    return _fetch_valstorm_stream_url_authenticated(url)
 
 
 def resolve_image_source(src: str) -> Optional[Tuple[bytes, str]]:

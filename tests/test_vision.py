@@ -455,6 +455,238 @@ async def test_react_engine_propagates_active_provider_to_analyze_image(sample_i
     assert captured["model"] == "gemini-flash-latest"
 
 
+def test_fetch_vfs_image_private_azure_file_uses_authenticated_download(monkeypatch):
+    """Reproduces prod Azure Blob bug: private VFS files return a /vfs/public/stream URL that 404s."""
+    import httpx
+    from providers.base import clear_image_cache, fetch_vfs_image
+
+    clear_image_cache()
+    jpg_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 64
+    requested = []
+
+    monkeypatch.setattr(
+        "tools.valstorm_client.resolve_valstorm_auth_context",
+        lambda **kwargs: ("mock_jwt_token", "http://api-service/v1", None, None),
+    )
+
+    class MockResponse:
+        def __init__(self, status_code, json_data=None, content=b"", headers=None):
+            self.status_code = status_code
+            self._json = json_data or {}
+            self.content = content
+            self.headers = headers or {}
+
+        def json(self):
+            return self._json
+
+    def mock_get(self, url, headers=None, params=None, **kwargs):
+        requested.append((url, dict(headers or {})))
+        if url == "http://api-service/v1/vfs/file/file_N1Cz47Dz5Q5FXG7v":
+            return MockResponse(
+                200,
+                json_data={
+                    "id": "file_N1Cz47Dz5Q5FXG7v",
+                    "name": "C5773789-BD65-4E0C-8681-1D3F06DBE781.jpg",
+                    "extension": "jpg",
+                    "content_type": "image/jpeg",
+                    "is_public": False,
+                    "url": "https://api.valstorm.com/v1/vfs/public/stream?location=org_ZKzb%2Froot%2Fuploads%2Fphoto.jpg",
+                    "download_url": "https://api.valstorm.com/v1/vfs/public/stream?location=org_ZKzb%2Froot%2Fuploads%2Fphoto.jpg",
+                },
+            )
+        if url == "http://api-service/v1/vfs/download/file_N1Cz47Dz5Q5FXG7v":
+            assert (headers or {}).get("Authorization") == "Bearer mock_jwt_token"
+            return MockResponse(200, content=jpg_bytes, headers={"content-type": "image/jpeg"})
+        return MockResponse(404)
+
+    monkeypatch.setattr(httpx.Client, "get", mock_get)
+
+    res = fetch_vfs_image("cloud://file_N1Cz47Dz5Q5FXG7v")
+    assert res is not None
+    raw, mime = res
+    assert raw == jpg_bytes
+    assert mime == "image/jpeg"
+    # Private file must skip the guaranteed-404 /vfs/public/stream roundtrip
+    assert not any("/vfs/public/stream" in u for u, _ in requested)
+    assert any(u == "http://api-service/v1/vfs/download/file_N1Cz47Dz5Q5FXG7v" for u, _ in requested)
+
+
+def test_fetch_vfs_image_falls_back_to_download_and_files_stream_when_url_fails(monkeypatch):
+    """If data['url'] returns 404 and /vfs/download fails, fall back to authenticated /files/stream."""
+    import httpx
+    from providers.base import clear_image_cache, fetch_vfs_image
+
+    clear_image_cache()
+    png_bytes = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+
+    monkeypatch.setattr(
+        "tools.valstorm_client.resolve_valstorm_auth_context",
+        lambda **kwargs: ("mock_jwt_token", "http://api-service/v1", None, None),
+    )
+
+    class MockResponse:
+        def __init__(self, status_code, json_data=None, content=b""):
+            self.status_code = status_code
+            self._json = json_data or {}
+            self.content = content
+            self.headers = {"content-type": "image/png"}
+
+        def json(self):
+            return self._json
+
+    def mock_get(self, url, headers=None, **kwargs):
+        if url == "http://api-service/v1/vfs/file/file_fb_1":
+            return MockResponse(
+                200,
+                json_data={
+                    "id": "file_fb_1",
+                    "name": "img.png",
+                    "extension": "png",
+                    "content_type": "image/png",
+                    "is_public": True,
+                    "url": "https://api.valstorm.com/v1/vfs/public/stream?location=org_1%2Fimg.png",
+                },
+            )
+        if "/vfs/public/stream" in url or "/vfs/download/" in url:
+            return MockResponse(404)
+        if url == "http://api-service/v1/files/stream/file_fb_1":
+            assert (headers or {}).get("Authorization") == "Bearer mock_jwt_token"
+            return MockResponse(200, content=png_bytes)
+        return MockResponse(404)
+
+    monkeypatch.setattr(httpx.Client, "get", mock_get)
+
+    res = fetch_vfs_image("file_fb_1")
+    assert res == (png_bytes, "image/png")
+
+
+def test_fetch_http_image_private_valstorm_public_stream_url_falls_back_safely(monkeypatch):
+    """Passing a 404-ing Valstorm /vfs/public/stream?location=... URL resolves via authenticated base_url, without leaking tokens to external hosts."""
+    import httpx
+    from providers.base import clear_image_cache, resolve_image_source
+
+    clear_image_cache()
+    jpg_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 32
+    seen_calls = []
+
+    monkeypatch.setattr(
+        "tools.valstorm_client.resolve_valstorm_auth_context",
+        lambda **kwargs: ("secret_token", "http://api-service/v1", None, None),
+    )
+
+    class MockResponse:
+        def __init__(self, status_code, content=b"", headers=None):
+            self.status_code = status_code
+            self.content = content
+            self.headers = headers or {}
+
+    def mock_get(self, url, headers=None, params=None, **kwargs):
+        seen_calls.append((url, dict(headers or {}), dict(params or {})))
+        if url.startswith("https://api.valstorm.com/v1/vfs/public/stream"):
+            assert "Authorization" not in (headers or {})
+            return MockResponse(404)
+        if url == "http://api-service/v1/files/stream":
+            assert (headers or {}).get("Authorization") == "Bearer secret_token"
+            assert (params or {}).get("location") == "org_ZKzb/root/uploads/card.jpg"
+            return MockResponse(200, content=jpg_bytes, headers={"content-type": "image/jpeg"})
+        return MockResponse(404)
+
+    monkeypatch.setattr(httpx.Client, "get", mock_get)
+
+    res = resolve_image_source(
+        "https://api.valstorm.com/v1/vfs/public/stream?location=org_ZKzb%2Froot%2Fuploads%2Fcard.jpg"
+    )
+    assert res == (jpg_bytes, "image/jpeg")
+
+    # External unrelated URL must never receive our Valstorm Authorization token
+    seen_calls.clear()
+    ext_res = resolve_image_source("https://evil.example.com/some/photo.jpg")
+    assert ext_res is None
+    assert all("Authorization" not in h for _, h, _ in seen_calls)
+
+
+@pytest.mark.asyncio
+async def test_analyze_image_private_cloud_vfs_file_end_to_end(monkeypatch):
+    """Verify analyze_image succeeds on a private cloud:// VFS file when public/stream returns 404."""
+    import httpx
+    from unittest.mock import AsyncMock, MagicMock
+    from providers.base import clear_image_cache
+    from tools.vision_tool import analyze_image, set_vision_provider_override
+
+    clear_image_cache()
+    png_bytes = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+
+    monkeypatch.setattr(
+        "tools.valstorm_client.resolve_valstorm_auth_context",
+        lambda **kwargs: ("mock_token", "http://api-service/v1", None, None),
+    )
+
+    class MockResponse:
+        def __init__(self, status_code, json_data=None, content=b""):
+            self.status_code = status_code
+            self._json = json_data or {}
+            self.content = content
+            self.headers = {"content-type": "image/png"}
+
+        def json(self):
+            return self._json
+
+    def mock_get(self, url, headers=None, **kwargs):
+        if url == "http://api-service/v1/vfs/file/file_priv_card":
+            return MockResponse(
+                200,
+                json_data={
+                    "id": "file_priv_card",
+                    "name": "photo.png",
+                    "extension": "png",
+                    "content_type": "image/png",
+                    "is_public": False,
+                    "url": "https://api.valstorm.com/v1/vfs/public/stream?location=org_1%2Fphoto.png",
+                },
+            )
+        if url == "http://api-service/v1/vfs/download/file_priv_card":
+            return MockResponse(200, content=png_bytes)
+        return MockResponse(404)
+
+    monkeypatch.setattr(httpx.Client, "get", mock_get)
+
+    mock_provider = MagicMock()
+    mock_provider.generate = AsyncMock(
+        return_value=(Message(role="assistant", content="Rebellion Group receipt details extracted"), None)
+    )
+    set_vision_provider_override(mock_provider)
+    try:
+        res = await analyze_image(path="cloud://file_priv_card", prompt="Read everything")
+        assert "Visual Analysis" in res
+        assert "Rebellion Group receipt details extracted" in res
+    finally:
+        set_vision_provider_override(None)
+
+
+def test_vision_providers_normalizes_scoped_valstorm_gateway_url(monkeypatch):
+    """Scoped Valstorm base URLs like 'http://api-service' must normalize to '.../v1/ai/gemini'."""
+    from tools.vision_tool import _get_vision_providers, set_vision_provider_override
+    from providers.gemini import GeminiProvider
+
+    set_vision_provider_override(None)
+    monkeypatch.setattr("tools.vision_tool.KeyStore.get_api_key", lambda self, prov, override_key=None: None)
+    monkeypatch.setattr("tools.vision_tool._get_scoped_valstorm_auth", lambda: ("jwt_tok", "http://api-service"))
+    monkeypatch.setattr(GeminiProvider, "is_enterprise_mode", staticmethod(lambda: False))
+    monkeypatch.setattr("tools.vision_tool._is_hipaa_mode_active", lambda: True)
+
+    candidates = _get_vision_providers()
+    assert len(candidates) == 1
+    inst, name, _ = candidates[0]
+    assert name == "valstorm"
+    assert isinstance(inst, GeminiProvider)
+    assert inst.valstorm_base_url == "http://api-service/v1/ai/gemini"
+
+
+
 
 
 
