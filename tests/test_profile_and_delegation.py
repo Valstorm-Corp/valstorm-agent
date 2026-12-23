@@ -456,3 +456,59 @@ async def test_subagent_auto_tuning_and_ui_navigator_registration():
     finally:
         set_subagent_provider_override(None)
 
+
+def test_chief_of_staff_surfaces_tenant_vertical_skills_and_custom_agents(monkeypatch):
+    """Verify chief-of-staff injects active tenant vertical ai_skills and custom ai_agents on Turn 0."""
+    import core.context as ctx_mod
+    import tools.skill_tool as skill_mod
+
+    monkeypatch.setattr(
+        skill_mod,
+        "_get_cached_cloud_skills",
+        lambda force_refresh=False: (
+            [
+                {
+                    "slug": "dental_odontogram_perio_vault_charting",
+                    "category": "healthcare",
+                    "description": "Canonical dental odontogram and perio charting SOP.",
+                },
+                {
+                    "slug": "dental_soap_note_clinical_encounter",
+                    "category": "healthcare",
+                    "description": "Dual SOAP note storage SOP.",
+                },
+            ],
+            True,
+        ),
+    )
+    monkeypatch.setattr(
+        ctx_mod,
+        "_get_cached_cloud_profiles",
+        lambda force_refresh=False: (
+            [
+                {
+                    "api_name": "chairside-dental-scribe",
+                    "name": "Chairside Dental Scribe",
+                    "description": "Dental voice scribe specialist.",
+                    "is_active": True,
+                },
+                {
+                    "api_name": "chief-of-staff",
+                    "name": "Chief of Staff",
+                    "description": "Built-in should be skipped.",
+                    "is_active": True,
+                },
+            ],
+            True,
+        ),
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        mgr = WorkspaceContextManager(workdir=tmpdir)
+        prompt = mgr.build_system_prompt(profile="chief-of-staff")
+        assert "Installed Workspace Vertical Skills & Custom Agents" in prompt
+        assert "dental_odontogram_perio_vault_charting" in prompt
+        assert "dental_soap_note_clinical_encounter" in prompt
+        assert "chairside-dental-scribe" in prompt
+
+

@@ -268,6 +268,16 @@ class ChainedFallbackProvider(BaseProvider):
         self._tier_cooldowns.clear()
         self._dead_tiers.clear()
 
+    async def aclose(self) -> None:
+        """Closes all tier provider HTTP client pools."""
+        for tier in getattr(self, "tiers", []) or []:
+            closer = getattr(tier.provider, "aclose", None)
+            if callable(closer):
+                try:
+                    await closer()
+                except Exception:
+                    pass
+
     @property
     def active_tier(self) -> FallbackTier:
         if 0 <= self._current_tier_index < len(self.tiers):
@@ -496,8 +506,8 @@ class ChainedFallbackProvider(BaseProvider):
 
                     # Emit visual notice chunk into stream
                     failover_msg = (
-                        f"\n\033[93m⚠️ [Provider Failover]: {tier.label} returned {type(exc).__name__} ({err_clean}). "
-                        f"Cascading to {next_tier.label} ({next_tier.model})...\033[0m\n"
+                        f"\n⚠️ [Provider Failover]: {tier.label} returned {type(exc).__name__} ({err_clean}). "
+                        f"Cascading to {next_tier.label} ({next_tier.model})...\n"
                     )
                     yield StreamEvent(
                         event_type=StreamEventType.TEXT_CHUNK,

@@ -348,6 +348,25 @@ class ToolRegistry:
         self.max_payload_bytes = max_payload_bytes
         self._hipaa_mode: Optional[bool] = None
         self._hipaa_config: Optional[Dict[str, Any]] = None
+        self._owned_clients: List[Any] = []
+
+    async def aclose(self) -> None:
+        """Closes any HTTP/API clients owned by this registry to release sockets."""
+        clients = list(self._owned_clients)
+        self._owned_clients.clear()
+        for client in clients:
+            try:
+                aclose_fn = getattr(client, "aclose", None)
+                if callable(aclose_fn):
+                    await aclose_fn()
+                    continue
+                close_fn = getattr(client, "close", None)
+                if callable(close_fn):
+                    res = close_fn()
+                    if hasattr(res, "__await__"):
+                        await res
+            except Exception:
+                pass
 
     def register(
         self,
@@ -415,6 +434,7 @@ class ToolRegistry:
                     scoped.register(fn)
         scoped._hipaa_mode = self._hipaa_mode
         scoped._hipaa_config = dict(self._hipaa_config) if isinstance(self._hipaa_config, dict) else None
+        scoped._owned_clients = self._owned_clients
         return scoped
 
     def filter_for_hipaa(
@@ -437,6 +457,7 @@ class ToolRegistry:
         cfg = dict(hipaa_config or {})
         scoped._hipaa_mode = bool(hipaa_mode)
         scoped._hipaa_config = cfg
+        scoped._owned_clients = self._owned_clients
 
         if not hipaa_mode:
             for fn in self._tools.values():

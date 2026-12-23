@@ -47,7 +47,25 @@ class OpenAIProvider(BaseProvider):
         super().__init__(api_key=api_key, default_model=default_model, **kwargs)
         self.base_url = base_url
         self._client = client
+        self._injected_client = client is not None
         self._provider_name = provider_name or "openai"
+
+    async def aclose(self) -> None:
+        """Closes owned AsyncOpenAI HTTP client pool."""
+        target = self._client
+        if target is None:
+            return
+        self._client = None
+        if getattr(self, "_injected_client", False):
+            return
+        try:
+            close_fn = getattr(target, "close", None)
+            if callable(close_fn):
+                res = close_fn()
+                if hasattr(res, "__await__"):
+                    await res
+        except Exception:
+            pass
 
     @property
     def provider_name(self) -> str:
@@ -99,7 +117,7 @@ class OpenAIProvider(BaseProvider):
             if recovered:
                 new_access, _, _ = recovered
                 self.api_key = new_access
-                self._client = None
+                await self.aclose()
                 update_current_valstorm_token(new_access)
                 log_auth_debug("OpenAIProvider recovered Valstorm token via local auth storage.")
                 return True
@@ -114,7 +132,7 @@ class OpenAIProvider(BaseProvider):
             if tokens:
                 new_access, _ = tokens
                 self.api_key = new_access
-                self._client = None
+                await self.aclose()
                 update_current_valstorm_token(new_access)
                 log_auth_debug("OpenAIProvider refreshed Valstorm token successfully.")
                 return True

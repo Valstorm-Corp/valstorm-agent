@@ -621,3 +621,7 @@ class BaseProvider(ABC):
             for tc in msg.tool_calls:
                 yield StreamEvent(event_type=StreamEventType.TOOL_CALL_DETECTED, tool_call=tc)
         yield (msg, usage)
+
+    async def aclose(self) -> None:
+        """Closes any underlying HTTP client sessions held by this provider."""
+        return None

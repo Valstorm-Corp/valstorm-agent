@@ -37,7 +37,9 @@ def start_server(
 ):
     """Start the Valstorm Agent Runtime FastAPI HTTP / SSE server."""
     import uvicorn
-    from server import setup_server_logging
+    from server import raise_nofile_limit, setup_server_logging
+
+    raise_nofile_limit()
 
     raw_mode_arg = None if hasattr(mode_arg, "default") else mode_arg
     raw_mode = None if hasattr(mode, "default") else mode

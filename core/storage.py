@@ -5,13 +5,14 @@ token usage ledgers, and FTS5 full-text search across historical turns.
 """
 
 import base64
+from contextlib import contextmanager
 import json
 import os
 import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Iterator, List, Optional, Union
 
 from core.models import Message, SessionState, ToolCall, ToolResult, UsageMetadata
 from core.sanitizer import sanitize_structure, sanitize_text
@@ -117,16 +118,31 @@ class SessionStore:
 
     def _get_connection(self) -> sqlite3.Connection:
         """Returns a SQLite connection configured with WAL mode and foreign keys."""
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.execute("PRAGMA synchronous=NORMAL;")
         return conn
 
+    @contextmanager
+    def _connection(self) -> Iterator[sqlite3.Connection]:
+        """Context manager that commits/rolls back AND explicitly closes the SQLite connection.
+
+        In Python's sqlite3 module, ``with sqlite3.connect(...) as conn:`` only manages
+        transactions and leaves the underlying file descriptor open until GC. Closing in
+        ``finally`` prevents file-descriptor exhaustion (EMFILE) under concurrent runs.
+        """
+        conn = self._get_connection()
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
     def _init_db(self):
         """Initializes tables and FTS5 index matching Valstorm schemas."""
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             # 1. ai_chat table (mirrors ai_chat.json)
             conn.execute(
                 """
@@ -215,7 +231,7 @@ class SessionStore:
         chat_name = sanitize_text(chat_name)
         session.name = chat_name
 
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             # 1. Upsert ai_chat record
             conn.execute(
                 """
@@ -359,7 +375,7 @@ class SessionStore:
 
     def load_session(self, session_id: str) -> Optional[SessionState]:
         """Reconstructs full SessionState from ai_chat and ai_chat_message tables."""
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             chat_row = conn.execute("SELECT * FROM ai_chat WHERE id = ?", (session_id,)).fetchone()
             if not chat_row:
                 return None
@@ -456,7 +472,7 @@ class SessionStore:
 
     def list_sessions(self, limit: int = 20) -> List[Dict[str, Any]]:
         """Returns the most recent ai_chat sessions with message counts and tokens."""
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 """
                 SELECT 
@@ -492,7 +508,7 @@ class SessionStore:
 
     def delete_session(self, session_id: str) -> bool:
         """Deletes an ai_chat session and all its child messages."""
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             cur = conn.execute("DELETE FROM ai_chat WHERE id = ?", (session_id,))
             conn.execute("DELETE FROM ai_chat_message_fts WHERE ai_chat = ?", (session_id,))
             return cur.rowcount > 0
@@ -505,7 +521,7 @@ class SessionStore:
 
         fts_query = " ".join(f'"{token}"' for token in clean_q.split() if token)
 
-        with self._get_connection() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 """
                 SELECT 

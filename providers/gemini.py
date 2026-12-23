@@ -371,6 +371,37 @@ class GeminiProvider(BaseProvider):
             self._compat_provider.set_request_context(**ctx)
         return self._compat_provider
 
+    async def _close_client_async(self, client: Optional[Any] = None) -> None:
+        """Closes a Google GenAI client and its underlying httpx/aiohttp pools."""
+        target = client if client is not None else self._client
+        if target is None:
+            return
+        if target is self._client:
+            self._client = None
+        if getattr(self, "_injected_client", False):
+            return
+        try:
+            aio = getattr(target, "aio", None)
+            if aio is not None and callable(getattr(aio, "aclose", None)):
+                await aio.aclose()
+        except Exception:
+            pass
+        try:
+            if callable(getattr(target, "close", None)):
+                target.close()
+        except Exception:
+            pass
+
+    async def aclose(self) -> None:
+        """Closes owned GenAI and compat HTTP clients to prevent socket leaks."""
+        await self._close_client_async()
+        compat = getattr(self, "_compat_provider", None)
+        if compat is not None and callable(getattr(compat, "aclose", None)):
+            try:
+                await compat.aclose()
+            except Exception:
+                pass
+
     async def _refresh_valstorm_token(self) -> bool:
         try:
             from tools.valstorm_client import resolve_valstorm_auth_context, refresh_valstorm_tokens_async
@@ -381,10 +412,13 @@ class GeminiProvider(BaseProvider):
             tokens = await refresh_valstorm_tokens_async(base_url, refresh_token, auth_file_path=auth_file)
             if tokens:
                 self.api_key = tokens[0]
-                self._client = None
+                await self._close_client_async()
                 if self._compat_provider is not None:
                     self._compat_provider.api_key = tokens[0]
-                    self._compat_provider._client = None
+                    if callable(getattr(self._compat_provider, "aclose", None)):
+                        await self._compat_provider.aclose()
+                    else:
+                        self._compat_provider._client = None
                 return True
         except Exception:
             pass
@@ -963,7 +997,7 @@ class GeminiProvider(BaseProvider):
                 except Exception as exc:
                     status = _error_status(exc)
                     if not getattr(self, "_injected_client", False) and is_retryable_error(exc):
-                        self._client = None
+                        await self._close_client_async()
                     if attempts > 3:
                         raise
                     if not self._thinking_disabled and self._is_thinking_error(exc):
@@ -1044,7 +1078,7 @@ class GeminiProvider(BaseProvider):
                         yield StreamEvent(event_type=StreamEventType.TEXT_CHUNK, delta=chunk.text)
             except Exception as stream_exc:
                 if not getattr(self, "_injected_client", False) and is_retryable_error(stream_exc):
-                    self._client = None
+                    await self._close_client_async()
                 if is_retryable_error(stream_exc) and not collected_tool_calls:
                     stream_interrupted_exc = stream_exc
                     import logging
@@ -1212,7 +1246,7 @@ class GeminiProvider(BaseProvider):
                 except Exception as exc:
                     status = _error_status(exc)
                     if not getattr(self, "_injected_client", False) and is_retryable_error(exc):
-                        self._client = None
+                        await self._close_client_async()
                     if attempts > 3:
                         raise
                     if not self._thinking_disabled and self._is_thinking_error(exc):

@@ -108,6 +108,8 @@ def _build_base_subagent_tool_registry() -> ToolRegistry:
         try:
             from tools.valstorm_client import ValstormApiClient
             client = ValstormApiClient(token=token, base_url=base_url)
+            if hasattr(registry, "_owned_clients"):
+                registry._owned_clients.append(client)
             register_valstorm_tools(registry=registry, client=client)
         except Exception:
             pass
@@ -469,6 +471,13 @@ async def _run_subagent_coroutine(
                     })
                 except Exception:
                     pass
+            for _res in (provider_inst, scoped_registry):
+                closer = getattr(_res, "aclose", None)
+                if callable(closer):
+                    try:
+                        await closer()
+                    except Exception:
+                        pass
     else:
         # Fallback for offline/mock test environments without configured API key
         task_session.outcome = (

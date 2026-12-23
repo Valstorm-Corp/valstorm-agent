@@ -85,6 +85,10 @@ from tools.browser_diagnostic_tools import (
     BROWSER_DIAGNOSTICS_SYSTEM_GUIDANCE,
     register_browser_diagnostic_tools,
 )
+from tools.brand_theme_tools import (
+    BRAND_THEME_SYSTEM_GUIDANCE,
+    register_brand_theme_tools,
+)
 from tools import register_tier1_tools
 
 # Configure environment variables so Valstorm Agent identifies as Valstorm Agent Runtime
@@ -190,9 +194,43 @@ def _preload_runtime_dependencies() -> None:
 
 _preload_runtime_dependencies()
 
+
+def raise_nofile_limit(target: int = 65536) -> Optional[tuple[int, int]]:
+    """Raises the process soft RLIMIT_NOFILE on Unix/macOS to avoid EMFILE under concurrent runs.
+
+    macOS defaults RLIMIT_NOFILE soft limit to 256, which is easily exhausted when running
+    parallel agent chats + SQLite WAL + outbound HTTPS sockets.
+    """
+    if sys.platform == "win32":
+        return None
+    try:
+        import resource
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft >= target:
+            return (soft, hard)
+        candidates = (target, 16384, 8192, 4096)
+        for cand in candidates:
+            desired = cand if hard == resource.RLIM_INFINITY else min(cand, hard)
+            if desired <= soft:
+                continue
+            try:
+                resource.setrlimit(resource.RLIMIT_NOFILE, (desired, hard))
+                new_soft, new_hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+                logger.info(f"Raised RLIMIT_NOFILE soft limit: {soft} -> {new_soft} (hard={new_hard})")
+                return (new_soft, new_hard)
+            except (ValueError, OSError):
+                continue
+        return (soft, hard)
+    except Exception as e:
+        logger.debug(f"Could not inspect/raise RLIMIT_NOFILE: {e}")
+        return None
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Manages server startup and shutdown lifecycle including the warm sandbox pool."""
+    raise_nofile_limit()
     # Clean up any stale compiler/diagnostic processes left behind from previous crashes
     try:
         from core.lsp.diagnostics import cleanup_stale_diagnostic_processes
@@ -539,6 +577,8 @@ def _build_server_tool_registry(
             from tools.execute_code import register_execute_code_tools
 
             client = ValstormApiClient(token=token, base_url=base_url, refresh_token=refresh_token, auth_file_path=auth_file_path)
+            if hasattr(registry, "_owned_clients"):
+                registry._owned_clients.append(client)
             platform = RemotePlatformContext(client=client)
             register_valstorm_tools(registry=registry, client=client)
             if allow_local_host_tools:
@@ -911,6 +951,9 @@ async def _execute_agent_run(
         exec_env = (payload.execution_environment or default_env or "host").strip().lower()
     target_model: Optional[str] = payload.model
     resolved_provider: Optional[str] = payload.provider
+    provider_inst: Optional[Any] = None
+    full_tools: Optional[Any] = None
+    background_curation_tasks: List[asyncio.Task] = []
 
     logger.info(
         f"[{run_id}] Run initiated | prompt='{sanitize_text(payload.input)[:80]}' | env={exec_env} | profile={payload.profile} | model={payload.model} | chat_id={effective_chat_id}"
@@ -1138,6 +1181,7 @@ async def _execute_agent_run(
                 event_queue=queue,
                 bus=run_event_bus,
             )
+            register_brand_theme_tools(tools)
 
         # Enforce declarative HIPAA tool gating when organization hipaa_mode=True
         try:
@@ -1227,6 +1271,15 @@ async def _execute_agent_run(
         ):
             session.messages[0].content = (
                 f"{session.messages[0].content}\n\n{BROWSER_DIAGNOSTICS_SYSTEM_GUIDANCE}"
+            )
+
+        if (
+            session.messages
+            and session.messages[0].role == "system"
+            and "## Custom Brand Kit & Desktop Theme Generation" not in (session.messages[0].content or "")
+        ):
+            session.messages[0].content = (
+                f"{session.messages[0].content}\n\n{BRAND_THEME_SYSTEM_GUIDANCE}"
             )
 
         # Hydrate any missing cloud messages (e.g. from /help, mobile or web) before executing turn
@@ -1730,16 +1783,18 @@ async def _execute_agent_run(
         try:
             from core.memory_extractor import extract_and_commit_turn_memory, resolve_curator_worker_model
             curator_worker_model = resolve_curator_worker_model(provider_inst, target_model)
-            asyncio.create_task(
-                extract_and_commit_turn_memory(
-                    user_input=sanitize_text(payload.input),
-                    assistant_output=sanitize_text(full_output),
-                    memory_store=memory_store,
-                    provider=provider_inst,
-                    model=curator_worker_model,
-                    chat_id=effective_chat_id,
-                    untrusted_tainted=is_tainted,
-                    allow_s1_fastpath=True,
+            background_curation_tasks.append(
+                asyncio.create_task(
+                    extract_and_commit_turn_memory(
+                        user_input=sanitize_text(payload.input),
+                        assistant_output=sanitize_text(full_output),
+                        memory_store=memory_store,
+                        provider=provider_inst,
+                        model=curator_worker_model,
+                        chat_id=effective_chat_id,
+                        untrusted_tainted=is_tainted,
+                        allow_s1_fastpath=True,
+                    )
                 )
             )
         except Exception as mem_err:
@@ -1749,14 +1804,16 @@ async def _execute_agent_run(
             from core.skill_curator import curate_and_commit_turn_trajectory
             from core.memory_extractor import resolve_curator_worker_model
             curator_worker_model = resolve_curator_worker_model(provider_inst, target_model)
-            asyncio.create_task(
-                curate_and_commit_turn_trajectory(
-                    user_input=sanitize_text(payload.input),
-                    assistant_output=sanitize_text(full_output),
-                    session=session,
-                    provider=provider_inst,
-                    model=curator_worker_model,
-                    untrusted_tainted=is_tainted,
+            background_curation_tasks.append(
+                asyncio.create_task(
+                    curate_and_commit_turn_trajectory(
+                        user_input=sanitize_text(payload.input),
+                        assistant_output=sanitize_text(full_output),
+                        session=session,
+                        provider=provider_inst,
+                        model=curator_worker_model,
+                        untrusted_tainted=is_tainted,
+                    )
                 )
             )
         except Exception as cur_err:
@@ -1764,7 +1821,7 @@ async def _execute_agent_run(
 
     except asyncio.CancelledError:
         logger.warning(f"[{run_id}] Run was CANCELLED by user/client")
-        cancel_card = "\n\n\033[93m⚠️ [Agent Run Cancelled by User]\033[0m\n"
+        cancel_card = "\n\n⚠️ [Agent Run Cancelled by User]\n"
         full_output = (full_output or current_iter_text) + cancel_card
         await queue.put({
             "event": "message.delta",
@@ -1809,7 +1866,7 @@ async def _execute_agent_run(
         )
     except Exception as e:
         logger.error(f"[{run_id}] Run failed with exception: {e}", exc_info=True)
-        err_card = f"\n\n\033[91m❌ [Agent Run Terminated]: {type(e).__name__}: {str(e)}\033[0m\n"
+        err_card = f"\n\n❌ [Agent Run Terminated]: {type(e).__name__}: {str(e)}\n"
         full_output = (full_output or current_iter_text) + err_card
         await queue.put({
             "event": "message.delta",
@@ -1884,6 +1941,29 @@ async def _execute_agent_run(
                 pass
         set_current_valstorm_auth(None, None)
         set_current_sandbox(None)
+
+        async def _close_run_clients() -> None:
+            if background_curation_tasks:
+                try:
+                    await asyncio.wait_for(
+                        asyncio.gather(*background_curation_tasks, return_exceptions=True),
+                        timeout=30.0,
+                    )
+                except Exception:
+                    pass
+            for _res in (provider_inst, full_tools):
+                closer = getattr(_res, "aclose", None)
+                if callable(closer):
+                    try:
+                        await closer()
+                    except Exception:
+                        pass
+
+        if background_curation_tasks:
+            asyncio.create_task(_close_run_clients())
+        else:
+            await _close_run_clients()
+
         setattr(queue, "_sentinel_pushed", True)
         await queue.put(None)  # Sentinel to close SSE stream
 
@@ -3176,6 +3256,7 @@ def start_server(
 
     os.environ["VALSTORM_AGENT_PORT"] = str(chosen_port)
     _save_active_port(chosen_port)
+    raise_nofile_limit()
 
     print(f"\n⚡ Starting Valstorm Agent Gateway on http://{chosen_host}:{chosen_port} (Mode: {chosen_mode}, Default Sandbox: {chosen_sandbox})")
     print(f"   • /v1/runs (POST)")

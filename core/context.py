@@ -1862,6 +1862,81 @@ def format_attached_skills_context(skill_slugs: List[str]) -> str:
     return "\n".join(lines)
 
 
+def format_tenant_vertical_capabilities_context(
+    already_attached_slugs: Optional[List[str]] = None,
+) -> str:
+    """Formats active tenant-installed vertical `ai_skill` and custom `ai_agent` records
+    so `chief-of-staff` can discover vertical SOPs (e.g. dental charting, SOAP notes)
+    and vertical specialists at Turn 0 without guessing schema JSON shapes."""
+    attached_set = {
+        str(s).strip().lower() for s in (already_attached_slugs or []) if str(s).strip()
+    }
+
+    cloud_skills: List[Dict[str, Any]] = []
+    try:
+        from tools.skill_tool import _get_cached_cloud_skills
+
+        cloud_skills, _ = _get_cached_cloud_skills()
+    except Exception:
+        cloud_skills = []
+
+    cloud_profiles: List[Dict[str, Any]] = []
+    try:
+        cloud_profiles, _ = _get_cached_cloud_profiles()
+    except Exception:
+        cloud_profiles = []
+
+    vertical_skills: List[Dict[str, Any]] = []
+    for sk in cloud_skills:
+        slug = str(sk.get("slug") or "").strip().lower()
+        if not slug or slug in attached_set:
+            continue
+        vertical_skills.append(sk)
+
+    custom_agents: List[Dict[str, Any]] = []
+    builtin_slugs = set(BUILTIN_PROFILES.keys())
+    for ag in cloud_profiles:
+        slug = str(ag.get("api_name") or "").strip().lower()
+        if not slug or slug in builtin_slugs:
+            continue
+        if ag.get("is_active") is False:
+            continue
+        custom_agents.append(ag)
+
+    if not vertical_skills and not custom_agents:
+        return ""
+
+    lines = ["\n# Installed Workspace Vertical Skills & Custom Agents:"]
+
+    if vertical_skills:
+        lines.append(
+            "These vertical SOP skills are installed in this organization. "
+            "Call `skill_view(name='<slug>')` before writing specialized vertical records:"
+        )
+        for sk in vertical_skills[:25]:
+            slug = str(sk.get("slug") or "").strip()
+            cat = str(sk.get("category") or "vertical").strip()
+            desc = str(sk.get("description") or "").strip().replace("\n", " ")
+            if len(desc) > 140:
+                desc = desc[:137] + "..."
+            lines.append(f"- **{slug}** ({cat}): {desc or 'Workspace procedural SOP.'}")
+
+    if custom_agents:
+        lines.append(
+            "\nThese custom specialist agents are installed in this organization "
+            "(available via `delegate_task(profile='<slug>', ...)`):"
+        )
+        for ag in custom_agents[:15]:
+            slug = str(ag.get("api_name") or "").strip()
+            name = str(ag.get("name") or slug).strip()
+            desc = str(ag.get("description") or "").strip().replace("\n", " ")
+            if len(desc) > 140:
+                desc = desc[:137] + "..."
+            lines.append(f"- **`{slug}` ({name})**: {desc or 'Custom workspace specialist agent.'}")
+
+    return "\n".join(lines)
+
+
 def format_persona_scope_context(prof_data: Optional[Dict[str, Any]]) -> str:
     """Formats knowledge graph tags, knowledge vaults, knowledge files, and scoped local paths from an active profile."""
     if not prof_data or not isinstance(prof_data, dict):
@@ -2150,6 +2225,14 @@ class WorkspaceContextManager:
             skills_ctx = format_attached_skills_context(attached_slugs)
             if skills_ctx:
                 parts.append(skills_ctx)
+
+            # Surface tenant-installed vertical skills & custom agents for chief-of-staff
+            # so voice commands and general chats discover vertical SOPs on Turn 0.
+            prof_api = str(prof_data.get("api_name") or "").strip().lower()
+            if prof_api == "chief-of-staff":
+                vertical_ctx = format_tenant_vertical_capabilities_context(attached_slugs)
+                if vertical_ctx:
+                    parts.append(vertical_ctx)
 
             # Inject Persona Domain & Scoped Knowledge (Vaults, Files, Scoped Paths)
             scope_ctx = format_persona_scope_context(prof_data)

@@ -92,9 +92,27 @@ class AnthropicProvider(BaseProvider):
     ):
         super().__init__(api_key=api_key, default_model=default_model, **kwargs)
         self._client = client
+        self._injected_client = client is not None
         self.use_vertex_ai = use_vertex_ai # ADDED
         self.region = region # ADDED
         self.project_id = project_id # ADDED
+
+    async def aclose(self) -> None:
+        """Closes owned AsyncAnthropic HTTP client pool."""
+        target = self._client
+        if target is None:
+            return
+        self._client = None
+        if getattr(self, "_injected_client", False):
+            return
+        try:
+            close_fn = getattr(target, "close", None)
+            if callable(close_fn):
+                res = close_fn()
+                if hasattr(res, "__await__"):
+                    await res
+        except Exception:
+            pass
 
 
     @property
