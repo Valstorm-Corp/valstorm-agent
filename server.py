@@ -1989,7 +1989,10 @@ async def health_check():
     """Health check endpoint."""
     import socket
     from core.native_bridge import is_native_available
+    from core.sandbox import detect_host_capabilities, get_wsl_distros
+
     plat = "windows" if sys.platform == "win32" else ("mac" if sys.platform == "darwin" else "linux")
+    wsl_distros = get_wsl_distros()
     return {
         "status": "ok",
         "engine": "valstorm-agent",
@@ -1999,6 +2002,9 @@ async def health_check():
         "mode": os.environ.get("VALSTORM_AGENT_MODE", "host"),
         "default_sandbox": os.environ.get("VALSTORM_DEFAULT_SANDBOX", "host"),
         "native_acceleration": is_native_available(),
+        "wsl_available": len(wsl_distros) > 0,
+        "wsl_distros": wsl_distros,
+        "capabilities": detect_host_capabilities(),
     }
 
 

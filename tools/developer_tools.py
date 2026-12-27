@@ -94,6 +94,7 @@ async def terminal_exec(
     command: str,
     timeout: int = 120,
     workdir: Optional[str] = None,
+    shell: Optional[str] = None,
 ) -> str:
     """Executes a shell command asynchronously and returns stdout, stderr, and exit code.
 
@@ -103,12 +104,27 @@ async def terminal_exec(
         workdir: Directory to execute the command from (defaults to the session working directory).
             A `cd` inside the command persists for later terminal_exec and file tool calls,
             like a normal shell session.
+        shell: Optional shell target on dual-mode Windows + WSL machines ('auto', 'windows', or 'wsl').
+            Defaults to 'auto' (runs in WSL automatically for `/home/...` or `\\\\wsl.localhost\\...` paths).
     """
     effective_timeout = timeout
     if timeout == 120 and command and _MEDIA_CMD_RE.search(command):
         effective_timeout = 600
     sandbox = get_current_sandbox()
-    return await sandbox.exec_command(command=command, timeout_sec=effective_timeout, workdir=workdir)
+    try:
+        return await sandbox.exec_command(
+            command=command,
+            timeout_sec=effective_timeout,
+            workdir=workdir,
+            shell=shell,
+        )
+    except TypeError:
+        # Backward compatibility for non-HostSandbox subclasses without `shell` kwarg
+        return await sandbox.exec_command(
+            command=command,
+            timeout_sec=effective_timeout,
+            workdir=workdir,
+        )
 
 
 # =====================================================================

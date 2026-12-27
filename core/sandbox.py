@@ -28,6 +28,73 @@ MAX_OUTPUT_BYTES = 16 * 1024  # 16 KB output truncation budget
 _CWD_MARKER = "__VSAGENT_CWD__"
 
 _CACHED_WSL_DISTRO: Optional[str] = None
+_CACHED_WSL_DISTROS: Optional[List[str]] = None
+
+_POSIX_WSL_PREFIXES = ("/home/", "/root/", "/mnt/", "/workspace/", "/var/", "/tmp/", "/opt/", "/usr/", "/etc/")
+
+
+def get_wsl_distros(platform_override: Optional[str] = None, force_refresh: bool = False) -> List[str]:
+    """Lists installed user WSL distributions on Windows (filters out docker-desktop helper distros)."""
+    global _CACHED_WSL_DISTROS, _CACHED_WSL_DISTRO
+    plat = platform_override or sys.platform
+    if plat != "win32":
+        return []
+    if _CACHED_WSL_DISTROS is not None and not force_refresh and platform_override is None:
+        return list(_CACHED_WSL_DISTROS)
+    distros: List[str] = []
+    try:
+        res = subprocess.run(
+            ["wsl.exe", "-l", "-q"],
+            capture_output=True,
+            timeout=3,
+        )
+        if res.returncode == 0 and res.stdout:
+            raw = res.stdout.replace(b"\x00", b"").decode("utf-8", errors="ignore")
+            for line in raw.splitlines():
+                cleaned = line.strip()
+                if cleaned and not cleaned.lower().startswith("docker-desktop"):
+                    distros.append(cleaned)
+    except Exception:
+        pass
+    if platform_override is None:
+        _CACHED_WSL_DISTROS = distros
+        if distros and not _CACHED_WSL_DISTRO:
+            _CACHED_WSL_DISTRO = distros[0]
+    return list(distros)
+
+
+def is_wsl_available(platform_override: Optional[str] = None) -> bool:
+    """Returns True when running on Windows with at least one usable WSL distribution installed."""
+    return len(get_wsl_distros(platform_override=platform_override)) > 0
+
+
+def is_wsl_path(raw_path: Optional[str]) -> bool:
+    """Returns True if a path points inside WSL (`\\\\wsl.localhost\\...`, `\\\\wsl$\\...`, or Linux POSIX path)."""
+    if not raw_path or not isinstance(raw_path, str):
+        return False
+    s = raw_path.strip()
+    lower = s.lower()
+    if lower.startswith(("\\\\wsl.localhost\\", "\\\\wsl$\\", "//wsl.localhost/", "//wsl$/")):
+        return True
+    if any(lower.startswith(prefix) for prefix in _POSIX_WSL_PREFIXES):
+        return True
+    return False
+
+
+def detect_host_capabilities(platform_override: Optional[str] = None) -> List[str]:
+    """Computes OS-agnostic capability tags for this host (`windows`, `wsl`, `macos`, `linux`, `code`)."""
+    plat = platform_override or sys.platform
+    caps: List[str] = []
+    if plat == "win32":
+        caps.append("windows")
+        if is_wsl_available(platform_override=plat):
+            caps.append("wsl")
+    elif plat == "darwin":
+        caps.append("macos")
+    else:
+        caps.append("linux")
+    caps.append("code")
+    return caps
 
 
 def get_default_wsl_distro() -> str:
@@ -35,22 +102,10 @@ def get_default_wsl_distro() -> str:
     global _CACHED_WSL_DISTRO
     if _CACHED_WSL_DISTRO:
         return _CACHED_WSL_DISTRO
-    if sys.platform == "win32":
-        try:
-            res = subprocess.run(
-                ["wsl.exe", "-l", "-q"],
-                capture_output=True,
-                timeout=3,
-            )
-            if res.returncode == 0 and res.stdout:
-                raw = res.stdout.replace(b"\x00", b"").decode("utf-8", errors="ignore")
-                for line in raw.splitlines():
-                    cleaned = line.strip()
-                    if cleaned and not cleaned.lower().startswith("docker-desktop"):
-                        _CACHED_WSL_DISTRO = cleaned
-                        return cleaned
-        except Exception:
-            pass
+    distros = get_wsl_distros()
+    if distros:
+        _CACHED_WSL_DISTRO = distros[0]
+        return distros[0]
     _CACHED_WSL_DISTRO = os.environ.get("WSL_DISTRO_NAME") or "Ubuntu"
     return _CACHED_WSL_DISTRO
 
@@ -290,22 +345,34 @@ class HostSandbox(BaseSandbox):
         command: str,
         timeout_sec: int = 120,
         workdir: Optional[str] = None,
+        shell: Optional[str] = None,
     ) -> str:
-        cwd = self.resolve_path(workdir) if workdir else Path(self.cwd)
-        if not cwd.is_dir():
-            return f"Error: Working directory does not exist: {cwd}"
+        norm_shell = (shell or "auto").strip().lower()
+        use_wsl = False
+        if sys.platform == "win32":
+            if norm_shell == "wsl":
+                use_wsl = True
+            elif norm_shell != "windows":
+                use_wsl = (
+                    self.os_target == "linux"
+                    or is_wsl_path(workdir)
+                    or (workdir is None and is_wsl_path(str(self.cwd)))
+                )
 
-        # Append a trailer that reports the final working directory while preserving the exit code.
-        wrapped = (
-            f"{command}\n"
-            f"__vs_rc=$?; printf '\\n{_CWD_MARKER}%s\\n' \"$(pwd)\"; exit $__vs_rc"
-        )
-
-        try:
-            if sys.platform == "win32" and self.os_target == "linux":
-                linux_cwd = translate_cross_os_path(str(cwd), platform_override="linux")
+        if use_wsl:
+            linux_cwd = translate_cross_os_path(
+                str(workdir or self.cwd), platform_override="linux"
+            )
+            wrapped = (
+                f"{command}\n"
+                f"__vs_rc=$?; printf '\\n{_CWD_MARKER}%s\\n' \"$(pwd)\"; exit $__vs_rc"
+            )
+            distro = get_default_wsl_distro()
+            try:
                 proc = await asyncio.create_subprocess_exec(
                     "wsl.exe",
+                    "-d",
+                    distro,
                     "--cd",
                     linux_cwd,
                     "bash",
@@ -314,7 +381,22 @@ class HostSandbox(BaseSandbox):
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
+            except Exception as e:
+                return f"Execution error launching WSL ({distro}): {str(e)}"
+        else:
+            cwd = self.resolve_path(workdir) if workdir else Path(self.cwd)
+            if not cwd.is_dir():
+                return f"Error: Working directory does not exist: {cwd}"
+
+            # Append a trailer that reports the final working directory while preserving the exit code.
+            if sys.platform == "win32":
+                wrapped = command
             else:
+                wrapped = (
+                    f"{command}\n"
+                    f"__vs_rc=$?; printf '\\n{_CWD_MARKER}%s\\n' \"$(pwd)\"; exit $__vs_rc"
+                )
+            try:
                 exec_env = os.environ.copy()
                 existing_pp = exec_env.get("PYTHONPATH", "").strip()
                 exec_env["PYTHONPATH"] = f".:{existing_pp}" if existing_pp else "."
@@ -325,7 +407,10 @@ class HostSandbox(BaseSandbox):
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
+            except Exception as e:
+                return f"Execution error: {str(e)}"
 
+        try:
             try:
                 stdout_bytes, stderr_bytes = await asyncio.wait_for(
                     proc.communicate(),
