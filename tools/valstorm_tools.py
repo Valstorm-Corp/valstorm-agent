@@ -4,6 +4,7 @@ import json
 from typing import Any, Dict, List, Literal, Optional, Union
 
 from core.tools import ToolRegistry, tool
+from tools.clm_tools import create_clm_tools
 from tools.email_template_tools import create_email_template_tools
 from tools.sms_template_tools import create_sms_template_tools
 from tools.github_tools import create_github_tools
@@ -1083,7 +1084,8 @@ def create_valstorm_tools(client: Optional[ValstormApiClient] = None):
     github_tools = create_github_tools(client=api_client)
     email_template_tools = create_email_template_tools(client=api_client)
     sms_template_tools = create_sms_template_tools(client=api_client)
-    return core_tools + slack_tools + github_tools + email_template_tools + sms_template_tools
+    clm_tools = create_clm_tools(client=api_client)
+    return core_tools + slack_tools + github_tools + email_template_tools + sms_template_tools + clm_tools
 
 
 def register_valstorm_tools(
