@@ -305,18 +305,99 @@ async def generate_video(
         return f"Error generating video: {type(e).__name__}: {e}"
 
 
+@tool
+async def generate_music(
+    prompt: str,
+    model: str = "lyria-3-clip-preview",
+    negative_prompt: Optional[str] = None,
+    seed: Optional[int] = None,
+    bpm: Optional[int] = None,
+    key: Optional[str] = None,
+    instrumental: bool = True,
+    output_path: Optional[str] = None,
+    save_to_vfs: bool = False,
+    vault_id: Optional[str] = None,
+    filename: Optional[str] = None,
+    is_public: bool = False,
+) -> str:
+    """Generates original music, jingles, commercial beds, or songs via Google Lyria (`lyria-3-clip-preview` or `lyria-3-pro-preview`).
+
+    Routes through the authenticated Valstorm AI Gateway (`/v1/ai/media/generate-music`) so usage
+    is metered cleanly and results can be saved directly to disk (`output_path`) for ArtCraft
+    SoundCraft editing and/or persisted to Cloud VFS (`save_to_vfs=True`).
+
+    Args:
+        prompt: Detailed musical production prompt specifying genre, era/texture, groove, instrumentation, structure, and energy arc.
+        model: Lyria model ('lyria-3-clip-preview' for fast 30s clips, 'lyria-3-pro-preview' for full songs, or 'lyria-002').
+        negative_prompt: Optional elements to avoid (e.g. 'vocals, harsh distortion, abrupt ending').
+        seed: Optional integer seed for reproducible variations.
+        bpm: Optional target tempo in BPM (e.g. 118).
+        key: Optional target musical key/mode (e.g. 'A dorian', 'C major').
+        instrumental: If True (default), generates strictly instrumental audio suitable for editing or voiceover beds.
+        output_path: Optional local file path to save the generated audio (e.g. '/path/to/track.wav').
+        save_to_vfs: If True, uploads the generated audio file into Cloud VFS and returns `file_id` + `download_url`.
+        vault_id: Optional target Cloud Vault ID when `save_to_vfs=True`.
+        filename: Optional custom VFS filename (e.g. 'launch_funk_bed.wav').
+        is_public: Whether the saved VFS file should be publicly readable.
+
+    Returns:
+        JSON summary containing local `output_path`, VFS `file_id`/`download_url`, `mime_type`, `size_bytes`, and `cost_usd`.
+    """
+    clean_prompt = (prompt or "").strip()
+    if not clean_prompt:
+        return "Error: A non-empty prompt is required for generate_music."
+
+    try:
+        client = _resolve_client()
+        res = await client.ai_generate_music(
+            prompt=clean_prompt,
+            model=model,
+            negative_prompt=negative_prompt,
+            seed=seed,
+            bpm=bpm,
+            key=key,
+            instrumental=instrumental,
+            save_to_vfs=save_to_vfs,
+            vault_id=vault_id,
+            filename=filename,
+            is_public=is_public,
+        )
+        audio_b64 = res.get("audio_base64")
+        dl_url = res.get("download_url")
+        saved_local_path = await _write_media_output(output_path, audio_b64, dl_url, client)
+
+        summary = {
+            "status": res.get("status", "completed"),
+            "model": res.get("model", model),
+            "bpm": res.get("bpm", bpm),
+            "key": res.get("key", key),
+            "instrumental": bool(res.get("instrumental", instrumental)),
+            "mime_type": res.get("mime_type", "audio/wav"),
+            "size_bytes": res.get("size_bytes", 0),
+            "output_path": saved_local_path,
+            "file_id": res.get("file_id"),
+            "download_url": dl_url,
+            "filename": res.get("filename"),
+            "vault_id": res.get("vault_id"),
+            "cost_usd": res.get("cost_usd", 0.0),
+        }
+        return json.dumps(summary, indent=2)
+    except Exception as e:
+        return f"Error generating music: {type(e).__name__}: {e}"
+
+
 def create_media_generation_tools(client: Optional[Any] = None) -> List[Any]:
     """Returns list of media generation tool functions."""
     if client is not None:
         set_media_client_override(client)
-    return [generate_image, generate_video]
+    return [generate_image, generate_video, generate_music]
 
 
 def register_media_generation_tools(
     registry: ToolRegistry,
     client: Optional[Any] = None,
 ) -> ToolRegistry:
-    """Registers generate_image and generate_video into the provided ToolRegistry."""
+    """Registers generate_image, generate_video, and generate_music into the provided ToolRegistry."""
     for tool_fn in create_media_generation_tools(client=client):
         registry.register(tool_fn)
     return registry

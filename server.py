@@ -1096,6 +1096,8 @@ async def _execute_agent_run(
                 "data-analyst",
                 "creative-director",
                 "video-editor",
+                "music-producer",
+                "musician",
                 "researcher",
                 "slack-agent",
                 "default",

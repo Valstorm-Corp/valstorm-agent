@@ -2366,4 +2366,42 @@ class ValstormApiClient:
         resp = await self._request_with_retry("GET", f"/ai/media/operations/{operation_id}")
         return resp.json()
 
+    async def ai_generate_music(
+        self,
+        prompt: str,
+        model: str = "lyria-3-clip-preview",
+        negative_prompt: Optional[str] = None,
+        seed: Optional[int] = None,
+        bpm: Optional[int] = None,
+        key: Optional[str] = None,
+        instrumental: bool = True,
+        save_to_vfs: bool = False,
+        vault_id: Optional[str] = None,
+        filename: Optional[str] = None,
+        is_public: bool = False,
+    ) -> Dict[str, Any]:
+        """Generates music via Google Lyria (POST /ai/media/generate-music)."""
+        payload: Dict[str, Any] = {
+            "prompt": prompt,
+            "model": model,
+            "instrumental": instrumental,
+            "save_to_vfs": save_to_vfs,
+            "is_public": is_public,
+        }
+        if negative_prompt is not None:
+            payload["negative_prompt"] = negative_prompt
+        if seed is not None:
+            payload["seed"] = int(seed)
+        if bpm is not None:
+            payload["bpm"] = int(bpm)
+        if key is not None:
+            payload["key"] = key
+        if vault_id is not None:
+            payload["vault_id"] = vault_id
+        if filename is not None:
+            payload["filename"] = filename
+
+        resp = await self._request_with_retry("POST", "/ai/media/generate-music", json=payload)
+        return resp.json()
+
 

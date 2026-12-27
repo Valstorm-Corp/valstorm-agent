@@ -468,6 +468,49 @@ class RemoteAIContext(RemoteBaseContext):
         coro = self.client.ai_get_media_operation(operation_id=operation_id)
         return _make_sync_async_callable(lambda: coro)()
 
+    def generate_music(
+        self,
+        prompt: str,
+        model: str = "lyria-3-clip-preview",
+        negative_prompt: str | None = None,
+        seed: int | None = None,
+        bpm: int | None = None,
+        key: str | None = None,
+        instrumental: bool = True,
+        save_to_vfs: bool = False,
+        vault_id: str | None = None,
+        filename: str | None = None,
+        is_public: bool = False,
+        output_path: str | None = None,
+        **kwargs,
+    ) -> dict[str, Any]:
+        """Generates music via Google Lyria (POST /v1/ai/media/generate-music)."""
+        import base64
+        from pathlib import Path
+
+        async def _do_gen():
+            res = await self.client.ai_generate_music(
+                prompt=prompt,
+                model=model,
+                negative_prompt=negative_prompt,
+                seed=seed,
+                bpm=bpm,
+                key=key,
+                instrumental=instrumental,
+                save_to_vfs=save_to_vfs,
+                vault_id=vault_id,
+                filename=filename,
+                is_public=is_public,
+            )
+            if output_path and isinstance(res, dict) and res.get("audio_base64"):
+                out_file = Path(output_path)
+                out_file.parent.mkdir(parents=True, exist_ok=True)
+                out_file.write_bytes(base64.b64decode(res["audio_base64"]))
+                res["output_path"] = str(out_file.resolve())
+            return res
+
+        return _make_sync_async_callable(_do_gen)()
+
 
 
 class RemotePlatformContext:

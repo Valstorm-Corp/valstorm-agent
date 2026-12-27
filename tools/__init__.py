@@ -83,6 +83,11 @@ from tools.valstorm_tools import (
     create_valstorm_tools,
     register_valstorm_tools,
 )
+from tools.audio_tool import (
+    analyze_audio,
+    create_audio_tools,
+    register_audio_tools,
+)
 from tools.vision_tool import (
     analyze_image,
     create_vision_tools,
@@ -92,6 +97,7 @@ from tools.vision_tool import (
 from tools.media_generation_tools import (
     create_media_generation_tools,
     generate_image,
+    generate_music,
     generate_video,
     register_media_generation_tools,
     set_media_client_override,
@@ -126,8 +132,10 @@ def create_tier1_tools() -> List[Any]:
         clarify,
         analyze_image,
         vision_analyze,
+        analyze_audio,
         generate_image,
         generate_video,
+        generate_music,
         execute_code,
         delegate_task,
         subagent_manage,
@@ -208,8 +216,12 @@ __all__ = [
     "vision_analyze",
     "create_vision_tools",
     "register_vision_tools",
+    "analyze_audio",
+    "create_audio_tools",
+    "register_audio_tools",
     "generate_image",
     "generate_video",
+    "generate_music",
     "create_media_generation_tools",
     "register_media_generation_tools",
     "set_media_client_override",

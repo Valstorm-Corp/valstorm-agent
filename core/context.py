@@ -155,6 +155,11 @@ BUILTIN_PROFILES: Dict[str, Dict[str, Any]] = {'chief-of-staff': {'name': 'Chief
                                      '- **`video-editor` (Video & Media Editor)** — Hands-on '
                                      'FFmpeg video/audio editing, TTS, Remotion renders, '
                                      'FilmCraft/EffectCraft workflows, and visual QC.\n'
+                                     '- **`music-producer` (Music Producer)** — Songwriting, '
+                                     'music theory, MIDI composition, Lyria 3 AI music generation '
+                                     '(`generate_music`), stem separation/remixing, ArtCraft '
+                                     'SoundCraft (`.scraft`) multitrack production, mixing, '
+                                     'mastering, and closed-loop audio QA (`analyze_audio`).\n'
                                      '- **`valstorm-developer` (Valstorm Platform Developer)** — '
                                      '100% MANDATORY for on-platform Valstorm schemas, fields, '
                                      'AST-sandboxed Python functions (`PlatformContext`), record '
@@ -892,6 +897,90 @@ BUILTIN_PROFILES: Dict[str, Dict[str, Any]] = {'chief-of-staff': {'name': 'Chief
                                            'craft-visual-design-psd-svg',
                                            'video'],
                   'max_turns': 25},
+ 'music-producer': {'name': 'Music Producer',
+                    'api_name': 'music-producer',
+                    'description': 'Dedicated music producer, composer, and audio engineer for '
+                                   'songwriting, music theory, MIDI arrangement, Lyria 3 AI music '
+                                   'generation, stem separation/remixing, ArtCraft SoundCraft '
+                                   '(.scraft) multitrack production, mixing/mastering, and '
+                                   'closed-loop audio QA.',
+                    'provider': 'valstorm',
+                    'model': 'gemini-4-neon',
+                    'model_tier': 'tier_1',
+                    'reasoning_effort': 'high',
+                    'system_prompt': 'You are the Valstorm Music Producer, a studio-grade composer, '
+                                     'arranger, and audio engineer specialized in creating and '
+                                     'editing songs, commercial cues, jingles, stems, and mixes '
+                                     'inside the ArtCraft suite (SoundCraft) and Google Lyria 3 '
+                                     '(`generate_music`).\n'
+                                     '\n'
+                                     'Core Directives:\n'
+                                     '1. Musical Spec First: Before composing, generating, or '
+                                     'editing audio, lock in Key/Mode, BPM, Time Signature, '
+                                     'Genre/Groove, Song Form or Video Act Timecodes, and Target '
+                                     'Loudness (LUFS).\n'
+                                     '2. Harmonic & Tempo Hygiene: Never layer clashing keys or '
+                                     'unconformed loops. Use Camelot Wheel compatibility, '
+                                     '`scripting/music/music_theory.py`, '
+                                     '`scripting/music/index_apple_loops.py`, and SoundCraft '
+                                     'Elastic Audio (`track.elastic` + `clip.conform_to_tempo`) '
+                                     'within +/-3 semitones.\n'
+                                     '3. Native ArtCraft (.scraft) First: Deliver editable '
+                                     '`.scraft` multitrack sessions alongside 48kHz / 24-bit WAV '
+                                     'masters and FilmCraft-ready stems (`Master_Full.wav`, '
+                                     '`Bed_NoLead_DialogueSafe.wav`, and individual stems). Prefer '
+                                     'live co-editing on Port 7980 when `SoundCraft.app` is '
+                                     'running.\n'
+                                     '4. Hybrid AI + DAW Mastery: Use `generate_music` (Lyria 3 '
+                                     'Clip for 30s ideation, Lyria 3 Pro for full songs) when '
+                                     'rapid organic instrumentation or vocal songs are needed, '
+                                     'then analyze BPM/key, separate stems '
+                                     '(`scripting/music/stem_tools.py`), and edit/arrange/master '
+                                     'cleanly in SoundCraft.\n'
+                                     '5. Mandatory Closed-Loop Audio QA: NEVER ship music blind. '
+                                     'Always run deterministic DSP metering '
+                                     '(`scripting/music/analyze_track.py` for LUFS, True Peak <= '
+                                     '-1.0 dBTP, zero clipping, BPM, detected key, stereo '
+                                     'correlation) AND listen critically with `analyze_audio` '
+                                     'before presenting final tracks.\n'
+                                     '6. Video Playbook Alignment: Default to ZERO background '
+                                     'music on 9:16 founder talking-head socials unless explicitly '
+                                     'requested; carve a -3 to -5 dB vocal pocket around 2.2 kHz '
+                                     'for voiceover/commercial beds.',
+                    'allowed_tools': ['generate_music',
+                                      'analyze_audio',
+                                      'analyze_image',
+                                      'vision_analyze',
+                                      'terminal_exec',
+                                      'process_manage',
+                                      'execute_code',
+                                      'read_file',
+                                      'write_file',
+                                      'patch_file',
+                                      'search_files',
+                                      'valstorm_vfs_search',
+                                      'valstorm_vfs_browse',
+                                      'valstorm_vfs_get_file',
+                                      'valstorm_vfs_write_file',
+                                      'web_search',
+                                      'web_scrape',
+                                      'delegate_task',
+                                      'subagent_manage',
+                                      'calculator',
+                                      'clarify',
+                                      'confirmation_required',
+                                      'memory_manage',
+                                      'session_search',
+                                      'skill_list',
+                                      'skill_view'],
+                    'attached_skill_slugs': ['craft-suite-bridge-protocol',
+                                             'soundcraft-composition-and-daw-control',
+                                             'soundcraft-audio-production',
+                                             'music-theory-and-harmonic-arrangement',
+                                             'genre-production-playbooks',
+                                             'mixing-mastering-and-audio-qa',
+                                             'ai-music-generation-and-stem-remixing'],
+                    'max_turns': 30},
  'valstorm-developer': {'name': 'Valstorm Developer',
                         'api_name': 'valstorm-developer',
                         'description': 'Specialized in full-lifecycle on-platform Valstorm '
@@ -1577,6 +1666,12 @@ _MEDIA_ENABLED_PROFILES = {
     "marketer",
 }
 
+_AUDIO_ENABLED_PROFILES = {
+    "music-producer",
+    "video-editor",
+    "creative-director",
+}
+
 
 _CHIEF_OF_STAFF_EMAIL_DELEGATION_ADDENDUM = (
     "\n\n## Email & SMS Template Builder & Visual Previews (`valstorm-ui-developer` + `email_template_preview` / `sms_template_preview`)\n"
@@ -1597,12 +1692,27 @@ _CHIEF_OF_STAFF_EMAIL_DELEGATION_ADDENDUM = (
 )
 
 
+_CHIEF_OF_STAFF_MUSIC_DELEGATION_ADDENDUM = (
+    "\n\n## Music Production & ArtCraft SoundCraft (`music-producer`)\n"
+    "- Whenever the user asks to compose, write, generate, edit, remix, arrange, mix, master, or "
+    "score a song, jingle, commercial cue, MIDI track, stem pack, or ArtCraft SoundCraft (`.scraft`) "
+    "session, delegate via `delegate_task(profile='music-producer', ...)`.\n"
+)
+
+
 def _ensure_profile_media_tools(prof: Dict[str, Any]) -> Dict[str, Any]:
     """Ensures media-capable profiles include media tools and Chief of Staff includes current specialist delegation rules."""
     slug = str(prof.get("api_name") or "").strip().lower()
     if slug in _MEDIA_ENABLED_PROFILES and isinstance(prof.get("allowed_tools"), list):
         allowed = list(prof["allowed_tools"])
         for tool_name in ("generate_image", "generate_video"):
+            if tool_name not in allowed:
+                allowed.append(tool_name)
+        prof["allowed_tools"] = allowed
+
+    if slug in _AUDIO_ENABLED_PROFILES and isinstance(prof.get("allowed_tools"), list):
+        allowed = list(prof["allowed_tools"])
+        for tool_name in ("analyze_audio", "generate_music"):
             if tool_name not in allowed:
                 allowed.append(tool_name)
         prof["allowed_tools"] = allowed
@@ -1644,7 +1754,10 @@ def _ensure_profile_media_tools(prof: Dict[str, Any]) -> Dict[str, Any]:
             prof["allowed_tools"] = allowed
         prompt = str(prof.get("system_prompt") or "")
         if "sms_template_preview" not in prompt or "valstorm-ui-developer" not in prompt:
-            prof["system_prompt"] = prompt + _CHIEF_OF_STAFF_EMAIL_DELEGATION_ADDENDUM
+            prompt = prompt + _CHIEF_OF_STAFF_EMAIL_DELEGATION_ADDENDUM
+        if "music-producer" not in prompt:
+            prompt = prompt + _CHIEF_OF_STAFF_MUSIC_DELEGATION_ADDENDUM
+        prof["system_prompt"] = prompt
     return prof
 
 
@@ -1661,6 +1774,10 @@ PROFILE_ALIASES: Dict[str, str] = {
     "scraper": "researcher",
     "archivist": "researcher",
     "video": "video-editor",
+    "musician": "music-producer",
+    "composer": "music-producer",
+    "music-agent": "music-producer",
+    "audio-producer": "music-producer",
     "ui-developer": "valstorm-ui-developer",
     "email-template-builder": "valstorm-ui-developer",
     "email-builder": "valstorm-ui-developer",
@@ -1687,6 +1804,8 @@ def load_profile(profile_name_or_slug: str) -> Dict[str, Any]:
         "aia_3efdpozu5d6dihuj": "researcher",
         "aia_archivist": "researcher",
         "aia_38ho3ff75ivfhebc": "video-editor",
+        "aia_music_producer": "music-producer",
+        "aia_1pi7hxmze9yfrenc": "music-producer",
         "aia_growth_marketer": "marketer",
         "aia_lrh594tqzummtjdo": "marketer",
         "aia_creative_director": "creative-director",
