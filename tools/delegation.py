@@ -525,7 +525,7 @@ async def delegate_task(
       - 'data-analyst': BigQuery SQL, Valstorm SQL/Mongo analytics, pandas/Excel/Jinja2 reporting, KPI dashboards, and attribution analysis.
       - 'creative-director': Visual strategy, Gemini 3 Pro image generation, Veo 3.1 video generation, ad creatives, and slide decks.
       - 'video-editor': Hands-on FFmpeg video/audio editing, TTS, Remotion renders, and visual QC.
-      - 'music-producer': Songwriting, music theory, MIDI arrangement, Lyria 3 AI music generation, stem separation/remixing, ArtCraft SoundCraft (.scraft) production, mixing/mastering, and audio QA.
+      - 'music-producer': Songwriting, music theory, MIDI arrangement, Lyria 4 AI music generation & multi-turn editing, stem separation/remixing, ArtCraft SoundCraft (.scraft) production, mixing/mastering, and audio QA.
       - 'valstorm-developer': On-platform Valstorm schemas, AST-sandboxed Python functions, triggers, scheduled tasks, drips, and platform RPCs.
       - 'valstorm-ui-developer': AI-assisted Email Templates (13-block responsive builder), SMS Templates (text/link/opt_out blocks with segment tracking), and AppBuilder custom UI components.
       - 'software-engineer': Monorepo full-stack engineering (Next.js/React/Python/Go/Rust), TDD, GitHub PRs, and code reviews.

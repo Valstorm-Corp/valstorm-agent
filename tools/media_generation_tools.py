@@ -308,32 +308,38 @@ async def generate_video(
 @tool
 async def generate_music(
     prompt: str,
-    model: str = "lyria-3-clip-preview",
+    model: str = "lyria-4",
     negative_prompt: Optional[str] = None,
     seed: Optional[int] = None,
     bpm: Optional[int] = None,
     key: Optional[str] = None,
     instrumental: bool = True,
+    reference_audio: Optional[str] = None,
+    thought_signature: Optional[str] = None,
     output_path: Optional[str] = None,
     save_to_vfs: bool = False,
     vault_id: Optional[str] = None,
     filename: Optional[str] = None,
     is_public: bool = False,
 ) -> str:
-    """Generates original music, jingles, commercial beds, or songs via Google Lyria (`lyria-3-clip-preview` or `lyria-3-pro-preview`).
+    """Generates or iteratively edits 48 kHz stereo music via Google Lyria 4 (`lyria-4`, `lyria-3.5`, `lyria-3-clip-preview`).
 
-    Routes through the authenticated Valstorm AI Gateway (`/v1/ai/media/generate-music`) so usage
-    is metered cleanly and results can be saved directly to disk (`output_path`) for ArtCraft
-    SoundCraft editing and/or persisted to Cloud VFS (`save_to_vfs=True`).
+    Routes through the authenticated Valstorm AI Gateway (`/v1/ai/media/generate-music`) on `v1beta`.
+    `lyria-4` generates 48 kHz stereo songs (45s to 5 minutes, $0.10/request) with labeled song plans,
+    supports purely instrumental WAV/MP3 reference conditioning (`reference_audio`), and supports
+    multi-turn song editing (`thought_signature` passback to extend, replace sections, revise lyrics,
+    or adjust instrument layers).
 
     Args:
-        prompt: Detailed musical production prompt specifying genre, era/texture, groove, instrumentation, structure, and energy arc.
-        model: Lyria model ('lyria-3-clip-preview' for fast 30s clips, 'lyria-3-pro-preview' for full songs, or 'lyria-002').
+        prompt: Detailed musical production prompt (genre, era/texture, groove, instrumentation, structure, target duration/timestamps, energy arc).
+        model: Lyria model ('lyria-4' default for 48kHz stereo full songs & multi-turn editing, 'lyria-3-clip-preview' for fast 30s clips, 'lyria-3.5', or 'lyria-002').
         negative_prompt: Optional elements to avoid (e.g. 'vocals, harsh distortion, abrupt ending').
         seed: Optional integer seed for reproducible variations.
         bpm: Optional target tempo in BPM (e.g. 118).
         key: Optional target musical key/mode (e.g. 'A dorian', 'C major').
         instrumental: If True (default), generates strictly instrumental audio suitable for editing or voiceover beds.
+        reference_audio: Optional path to a purely instrumental WAV or MP3 clip (or data URI) to condition/arrange in Lyria 4.
+        thought_signature: Optional encrypted thought_signature returned by a previous `lyria-4` turn to iteratively edit the same song.
         output_path: Optional local file path to save the generated audio (e.g. '/path/to/track.wav').
         save_to_vfs: If True, uploads the generated audio file into Cloud VFS and returns `file_id` + `download_url`.
         vault_id: Optional target Cloud Vault ID when `save_to_vfs=True`.
@@ -341,11 +347,26 @@ async def generate_music(
         is_public: Whether the saved VFS file should be publicly readable.
 
     Returns:
-        JSON summary containing local `output_path`, VFS `file_id`/`download_url`, `mime_type`, `size_bytes`, and `cost_usd`.
+        JSON summary containing local `output_path`, `thought_signature`, `song_plan`, VFS `file_id`/`download_url`, `mime_type`, `size_bytes`, and `cost_usd`.
     """
     clean_prompt = (prompt or "").strip()
     if not clean_prompt:
         return "Error: A non-empty prompt is required for generate_music."
+
+    ref_b64: Optional[str] = None
+    ref_mime: Optional[str] = None
+    if reference_audio and str(reference_audio).strip():
+        raw_ref = str(reference_audio).strip()
+        if raw_ref.startswith("data:") and ";base64," in raw_ref:
+            header, b64_part = raw_ref.split(";base64,", 1)
+            ref_mime = header[5:] or "audio/wav"
+            ref_b64 = b64_part
+        else:
+            ref_path = Path(os.path.expanduser(raw_ref)).resolve()
+            if not ref_path.is_file():
+                return f"Error: reference_audio file not found at '{raw_ref}'."
+            ref_mime = "audio/mpeg" if ref_path.suffix.lower() == ".mp3" else "audio/wav"
+            ref_b64 = base64.b64encode(ref_path.read_bytes()).decode("ascii")
 
     try:
         client = _resolve_client()
@@ -357,6 +378,9 @@ async def generate_music(
             bpm=bpm,
             key=key,
             instrumental=instrumental,
+            reference_audio_base64=ref_b64,
+            reference_audio_mime_type=ref_mime,
+            thought_signature=thought_signature,
             save_to_vfs=save_to_vfs,
             vault_id=vault_id,
             filename=filename,
@@ -374,6 +398,8 @@ async def generate_music(
             "instrumental": bool(res.get("instrumental", instrumental)),
             "mime_type": res.get("mime_type", "audio/wav"),
             "size_bytes": res.get("size_bytes", 0),
+            "thought_signature": res.get("thought_signature"),
+            "song_plan": res.get("song_plan"),
             "output_path": saved_local_path,
             "file_id": res.get("file_id"),
             "download_url": dl_url,

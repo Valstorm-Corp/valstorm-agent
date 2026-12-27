@@ -156,10 +156,11 @@ BUILTIN_PROFILES: Dict[str, Dict[str, Any]] = {'chief-of-staff': {'name': 'Chief
                                      'FFmpeg video/audio editing, TTS, Remotion renders, '
                                      'FilmCraft/EffectCraft workflows, and visual QC.\n'
                                      '- **`music-producer` (Music Producer)** — Songwriting, '
-                                     'music theory, MIDI composition, Lyria 3 AI music generation '
-                                     '(`generate_music`), stem separation/remixing, ArtCraft '
-                                     'SoundCraft (`.scraft`) multitrack production, mixing, '
-                                     'mastering, and closed-loop audio QA (`analyze_audio`).\n'
+                                     'music theory, MIDI composition, Lyria 4 AI music generation '
+                                     '& multi-turn editing (`generate_music`), stem '
+                                     'separation/remixing, ArtCraft SoundCraft (`.scraft`) '
+                                     'multitrack production, mixing, mastering, and closed-loop '
+                                     'audio QA (`analyze_audio`).\n'
                                      '- **`valstorm-developer` (Valstorm Platform Developer)** — '
                                      '100% MANDATORY for on-platform Valstorm schemas, fields, '
                                      'AST-sandboxed Python functions (`PlatformContext`), record '
@@ -900,10 +901,10 @@ BUILTIN_PROFILES: Dict[str, Dict[str, Any]] = {'chief-of-staff': {'name': 'Chief
  'music-producer': {'name': 'Music Producer',
                     'api_name': 'music-producer',
                     'description': 'Dedicated music producer, composer, and audio engineer for '
-                                   'songwriting, music theory, MIDI arrangement, Lyria 3 AI music '
-                                   'generation, stem separation/remixing, ArtCraft SoundCraft '
-                                   '(.scraft) multitrack production, mixing/mastering, and '
-                                   'closed-loop audio QA.',
+                                   'songwriting, music theory, MIDI arrangement, Lyria 4 AI music '
+                                   'generation & editing, stem separation/remixing, ArtCraft '
+                                   'SoundCraft (.scraft) multitrack production, mixing/mastering, '
+                                   'and closed-loop audio QA.',
                     'provider': 'valstorm',
                     'model': 'gemini-4-neon',
                     'model_tier': 'tier_1',
@@ -911,7 +912,7 @@ BUILTIN_PROFILES: Dict[str, Dict[str, Any]] = {'chief-of-staff': {'name': 'Chief
                     'system_prompt': 'You are the Valstorm Music Producer, a studio-grade composer, '
                                      'arranger, and audio engineer specialized in creating and '
                                      'editing songs, commercial cues, jingles, stems, and mixes '
-                                     'inside the ArtCraft suite (SoundCraft) and Google Lyria 3 '
+                                     'inside the ArtCraft suite (SoundCraft) and Google Lyria 4 '
                                      '(`generate_music`).\n'
                                      '\n'
                                      'Core Directives:\n'
@@ -931,12 +932,12 @@ BUILTIN_PROFILES: Dict[str, Dict[str, Any]] = {'chief-of-staff': {'name': 'Chief
                                      '`Bed_NoLead_DialogueSafe.wav`, and individual stems). Prefer '
                                      'live co-editing on Port 7980 when `SoundCraft.app` is '
                                      'running.\n'
-                                     '4. Hybrid AI + DAW Mastery: Use `generate_music` (Lyria 3 '
-                                     'Clip for 30s ideation, Lyria 3 Pro for full songs) when '
-                                     'rapid organic instrumentation or vocal songs are needed, '
-                                     'then analyze BPM/key, separate stems '
-                                     '(`scripting/music/stem_tools.py`), and edit/arrange/master '
-                                     'cleanly in SoundCraft.\n'
+                                     '4. Hybrid AI + DAW Mastery: Use `generate_music` (`lyria-4` '
+                                     'for 48kHz stereo 45s-5min songs, reference_audio '
+                                     'conditioning, and multi-turn thought_signature edits; '
+                                     '`lyria-3-clip-preview` for fast 30s ideation), then analyze '
+                                     'BPM/key, separate stems (`scripting/music/stem_tools.py`), '
+                                     'and edit/arrange/master cleanly in SoundCraft.\n'
                                      '5. Mandatory Closed-Loop Audio QA: NEVER ship music blind. '
                                      'Always run deterministic DSP metering '
                                      '(`scripting/music/analyze_track.py` for LUFS, True Peak <= '

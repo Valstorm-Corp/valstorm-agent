@@ -50,7 +50,7 @@ class FakeMusicValstormClient:
 
     async def ai_generate_music(self, **kwargs):
         self.music_calls.append(kwargs)
-        model = kwargs.get("model", "lyria-3-clip-preview")
+        model = kwargs.get("model", "lyria-4")
         return {
             "status": "completed",
             "model": model,
@@ -61,11 +61,13 @@ class FakeMusicValstormClient:
             "mime_type": "audio/wav",
             "audio_base64": base64.b64encode(_SAMPLE_WAV).decode("ascii"),
             "size_bytes": len(_SAMPLE_WAV),
+            "thought_signature": "ts_lyria4_turn_1" if model == "lyria-4" else None,
+            "song_plan": "Intro (0:00) -> Groove (0:15) -> Outro (1:30)",
             "file_id": "file_music_vfs_1" if kwargs.get("save_to_vfs") else None,
             "download_url": "https://cdn.valstorm.com/track.wav" if kwargs.get("save_to_vfs") else None,
             "filename": kwargs.get("filename"),
             "vault_id": kwargs.get("vault_id"),
-            "cost_usd": 0.10 if "pro" in model else 0.05,
+            "cost_usd": 0.125 if model == "lyria-4" else (0.10 if "pro" in model else 0.05),
         }
 
 
@@ -99,13 +101,17 @@ async def test_generate_music_tool_local_file_and_vfs(tmp_path: Path):
     fake_client = FakeMusicValstormClient()
     set_media_client_override(fake_client)
     try:
+        ref_wav = tmp_path / "ref_instrumental.wav"
+        ref_wav.write_bytes(_SAMPLE_WAV)
         out_wav = tmp_path / "bounces" / "funk_cue.wav"
         res_str = await generate_music(
             prompt="Modern nu-disco funk groove, 118 BPM, A Dorian, slap bass, warm Rhodes chords",
-            model="lyria-3-pro-preview",
+            model="lyria-4",
             bpm=118,
             key="A dorian",
             instrumental=True,
+            reference_audio=str(ref_wav),
+            thought_signature="ts_prev_turn",
             negative_prompt="vocals, clipping",
             output_path=str(out_wav),
             save_to_vfs=True,
@@ -114,12 +120,15 @@ async def test_generate_music_tool_local_file_and_vfs(tmp_path: Path):
         )
         data = json.loads(res_str)
         assert data["status"] == "completed"
-        assert data["model"] == "lyria-3-pro-preview"
+        assert data["model"] == "lyria-4"
         assert data["bpm"] == 118
         assert data["key"] == "A dorian"
+        assert data["thought_signature"] == "ts_lyria4_turn_1"
         assert data["file_id"] == "file_music_vfs_1"
         assert data["output_path"] == str(out_wav.resolve())
-        assert data["cost_usd"] == pytest.approx(0.10)
+        assert data["cost_usd"] == pytest.approx(0.125)
+        assert fake_client.music_calls[0]["reference_audio_base64"] == base64.b64encode(_SAMPLE_WAV).decode("ascii")
+        assert fake_client.music_calls[0]["thought_signature"] == "ts_prev_turn"
         assert out_wav.is_file()
         assert out_wav.read_bytes() == _SAMPLE_WAV
 

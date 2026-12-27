@@ -471,12 +471,15 @@ class RemoteAIContext(RemoteBaseContext):
     def generate_music(
         self,
         prompt: str,
-        model: str = "lyria-3-clip-preview",
+        model: str = "lyria-4",
         negative_prompt: str | None = None,
         seed: int | None = None,
         bpm: int | None = None,
         key: str | None = None,
         instrumental: bool = True,
+        reference_audio_base64: str | None = None,
+        reference_audio_mime_type: str | None = None,
+        thought_signature: str | None = None,
         save_to_vfs: bool = False,
         vault_id: str | None = None,
         filename: str | None = None,
@@ -484,7 +487,7 @@ class RemoteAIContext(RemoteBaseContext):
         output_path: str | None = None,
         **kwargs,
     ) -> dict[str, Any]:
-        """Generates music via Google Lyria (POST /v1/ai/media/generate-music)."""
+        """Generates or edits music via Google Lyria 4 (POST /v1/ai/media/generate-music)."""
         import base64
         from pathlib import Path
 
@@ -497,6 +500,9 @@ class RemoteAIContext(RemoteBaseContext):
                 bpm=bpm,
                 key=key,
                 instrumental=instrumental,
+                reference_audio_base64=reference_audio_base64,
+                reference_audio_mime_type=reference_audio_mime_type,
+                thought_signature=thought_signature,
                 save_to_vfs=save_to_vfs,
                 vault_id=vault_id,
                 filename=filename,

@@ -2369,18 +2369,21 @@ class ValstormApiClient:
     async def ai_generate_music(
         self,
         prompt: str,
-        model: str = "lyria-3-clip-preview",
+        model: str = "lyria-4",
         negative_prompt: Optional[str] = None,
         seed: Optional[int] = None,
         bpm: Optional[int] = None,
         key: Optional[str] = None,
         instrumental: bool = True,
+        reference_audio_base64: Optional[str] = None,
+        reference_audio_mime_type: Optional[str] = None,
+        thought_signature: Optional[str] = None,
         save_to_vfs: bool = False,
         vault_id: Optional[str] = None,
         filename: Optional[str] = None,
         is_public: bool = False,
     ) -> Dict[str, Any]:
-        """Generates music via Google Lyria (POST /ai/media/generate-music)."""
+        """Generates or edits music via Google Lyria (`lyria-4` / `lyria-3.5` / `lyria-3-clip-preview`)."""
         payload: Dict[str, Any] = {
             "prompt": prompt,
             "model": model,
@@ -2396,6 +2399,12 @@ class ValstormApiClient:
             payload["bpm"] = int(bpm)
         if key is not None:
             payload["key"] = key
+        if reference_audio_base64 is not None:
+            payload["reference_audio_base64"] = reference_audio_base64
+        if reference_audio_mime_type is not None:
+            payload["reference_audio_mime_type"] = reference_audio_mime_type
+        if thought_signature is not None:
+            payload["thought_signature"] = thought_signature
         if vault_id is not None:
             payload["vault_id"] = vault_id
         if filename is not None:
